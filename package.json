@@ -8,14 +8,16 @@
     "packages/core",
     "packages/store",
     "packages/mcp",
-    "packages/analysis"
+    "packages/analysis",
+    "packages/agent"
   ],
   "scripts": {
-    "build": "npm run build -w @taxis-bench/core && npm run build -w @taxis-bench/store && npm run build -w @taxis-bench/mcp && npm run build -w @taxis-bench/analysis",
-    "typecheck": "npm run typecheck -w @taxis-bench/core && npm run typecheck -w @taxis-bench/store && npm run typecheck -w @taxis-bench/mcp && npm run typecheck -w @taxis-bench/analysis",
+    "build": "npm run build -w @taxis-bench/core && npm run build -w @taxis-bench/store && npm run build -w @taxis-bench/mcp && npm run build -w @taxis-bench/analysis && npm run build -w @taxis-bench/agent",
+    "typecheck": "npm run typecheck -w @taxis-bench/core && npm run typecheck -w @taxis-bench/store && npm run typecheck -w @taxis-bench/mcp && npm run typecheck -w @taxis-bench/analysis && npm run typecheck -w @taxis-bench/agent",
     "test": "npm run build && node --experimental-strip-types --test \"packages/*/test/*.test.ts\"",
     "serve": "node packages/mcp/dist/bin.js",
-    "verify": "npm run typecheck && npm run test"
+    "verify": "npm run typecheck && npm run test",
+    "bench:live": "node packages/agent/dist/bin.js"
   },
   "engines": {
     "node": ">=20.9"

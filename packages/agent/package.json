@@ -1,0 +1,22 @@
+{
+  "name": "@taxis-bench/agent",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Runs real tool-calling models against Taxis Bench. Billed.",
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "bin": { "taxis-bench-run": "./dist/bin.js" },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.29.0",
+    "@taxis-bench/core": "*",
+    "@taxis-bench/mcp": "*",
+    "@taxis-bench/store": "*"
+  },
+  "devDependencies": { "@types/node": "^22.20.1" },
+  "engines": { "node": ">=22" }
+}

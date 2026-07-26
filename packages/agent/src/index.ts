@@ -1,0 +1,8 @@
+/**
+ * @taxis-bench/agent
+ *
+ * Runs real tool-calling models against the benchmark through the real MCP
+ * surface. Billed: every episode makes provider calls.
+ */
+export { complete, redact, type ChatMessage, type ToolSpec, type Usage } from "./openrouter.js";
+export { runEpisode, type EpisodeResult, type EpisodeSpec, type RunEpisodeOptions } from "./runner.js";
