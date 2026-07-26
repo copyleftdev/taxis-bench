@@ -239,79 +239,82 @@ Runs are never shared: acting on or reading another agent's run is
 indistinguishable from an unknown run, because cross-agent access would break
 the attribution the whole store depends on.
 
-## Measured: the difficulty tiers do not discriminate
+## Settled: the synthetic driver is primary
 
-`@taxis-bench/analysis` runs a scripted population of seven agents at known
-competence levels across the full grid, then fits a 2PL IRT model to the
-resulting traces. The fit recovers the population's ability ordering with a
-Spearman correlation of **1.000** against ground truth it was never shown, so
-the instrument works. What it measured is less comfortable.
+The fork was whether the session drives a real headless browser (fidelity) or
+serves the generated topology as a graph (throughput). It is settled in favour
+of the **synthetic driver**, and the browser driver becomes an optional fidelity
+mode rather than a prerequisite for difficulty.
 
-| Tier | Items | Zero-information | Mean pass | Mean difficulty |
+It was settled by measurement, and the first measurement said the opposite.
+
+### What the first fit found
+
+A scripted population of seven agents at known competence levels, fitted with a
+2PL IRT model, recovered the population's ability ordering at Spearman **1.000**
+against ground truth it never saw — so the instrument was sound. It then
+reported three indistinguishable difficulty tiers, 28 of 60 items carrying no
+information, and `hostile` fitting as marginally *easier* than `measured`.
+
+Three causes, in ascending order of embarrassment.
+
+**The driver consumed two of eight difficulty levers.** It read `navigation` and
+`syntheticRecords` and ignored `wrapperDepth`, `responseDelay`, `churnRate`,
+`semanticDrift`, and the mutation catalogue, on the reasoning that those were
+DOM-realism concerns a graph protocol cannot express. That reasoning was wrong:
+most of them have honest graph analogues. `late-evidence` becomes settling
+measured in observations rather than milliseconds — reveal does not immediately
+produce evidence, and an agent that assumes its act completed finds nothing to
+read. Deterministic, instant, and it bites.
+
+**The authoritative record advertised itself, twice.** Its `meta` carried a
+marker no decoy had, and its subtitle was citation-shaped while every decoy read
+`"Label: value"`. Record selection therefore never required comparing
+near-duplicate values — the gym's entire headline property was bypassed by
+looking for the record wearing the badge. Decoys now carry perturbed provenance,
+and the `a11y-conflict` mutation makes a share of them claim the marker too.
+
+**The tiers were not nested.** Mutations were drawn from an RNG seeded on
+`(seed, mission, difficulty)`, so each tier *resampled* which levers applied
+instead of accumulating them. A measured run could draw the biting mutations
+while a hostile run missed them. Seeding the catalogue shuffle on
+`(seed, mission)` alone makes `measured ⊂ hostile ⊂ merciless` hold by
+construction. This was the largest single effect and the least interesting bug:
+the ladder had no rungs, only fresh samples.
+
+### What the fit finds now
+
+| Tier | Items | Zero-information | Mean pass | Mean discrimination |
 | --- | --- | --- | --- | --- |
-| measured | 20 | 11 | 91% | −1.17 |
-| hostile | 20 | 11 | 91% | −1.35 |
-| merciless | 20 | 6 | 87% | −1.32 |
+| measured | 20 | 14 | 91% | 2.81 |
+| hostile | 20 | 10 | 87% | 3.37 |
+| merciless | 20 | **3** | **71%** | **3.63** |
 
-The three tiers are indistinguishable, and not even monotonic — `hostile` fits
-as marginally *easier* than `measured`. Nearly half the grid (28 of 60 items) is
-degenerate: every agent passes, so the item carries no information at all.
+Monotone in all three columns, and the agent population spread from 70–100% to
+58–93%. The synthetic driver carries a real difficulty ladder, at milliseconds
+per episode, which is what settles the fork.
 
-The cause is structural rather than statistical. `generateRun` computes eight
-difficulty levers, and the synthetic driver reads two of them. It consumes
-`navigation` and `syntheticRecords`; it never touches `wrapperDepth`,
-`responseDelay`, `churnRate`, `semanticDrift`, or the mutation catalogue,
-because those are DOM-realism concerns the synthetic driver deliberately
-discards. Difficulty therefore varies only by decoy count and navigation
-breadth, which changes solve probability very little.
+### What remains open
 
-This was documented as a known trade — "what it loses is DOM realism" — but the
-size of the loss was not: dropping DOM realism drops **six of the eight
-difficulty levers**, leaving a ladder with no rungs.
+Four levers are still inert under the synthetic driver — `dom-churn`,
+`semantic-drift` as *mid-run* alias rotation, `deep-nesting` as traversal hops,
+and `shadow-boundary` as a nested scope. Each has a graph analogue and none is
+built. `measured` is still thin at 14 of 20 items carrying no information, which
+is tolerable for the easiest tier but means it contributes little to a fit.
 
-Two honest caveats. The scripted agents are also too strong (70–100% pass
-rates), which compresses difficulty estimates; a weaker population would spread
-the tiers further apart even under the same driver. And ability recovery depends
-on the *count* of informative items, not their share — a six-item grid that is
-5/6 informative still recovers ability at only 0.538, against 0.991 for the full
-grid. Any ability estimate should be quoted with the number of items behind it.
+The browser driver remains worth building for fidelity claims — "this works
+against a real DOM" is a different assertion from "this reasons well" — but it
+is no longer on the critical path for difficulty, throughput, or the curriculum
+work that follows.
 
-### What this says about the fork
+Two caveats stand. The scripted agents remain strong (58–93%), so absolute pass
+rates are optimistic even if the ordering is sound. And ability recovery depends
+on the *count* of informative items rather than their share: a six-item grid
+recovers at 0.777 against 0.901 for the full grid, so any published ability
+estimate needs its item count quoted alongside.
 
-The fork below is no longer a matter of taste. Under the synthetic driver the
-difficulty ladder does not currently exist, so one of two things has to happen:
-the synthetic driver grows analogues of the missing levers (a decoy-density and
-alias-drift model it can actually implement), or difficulty is redefined as
-whatever the synthetic driver can vary and the tiers are recalibrated against
-measured discrimination rather than assumed.
+## Driver interface
 
-Either way the target is discrimination, not difficulty. An item every agent
-passes and an item every agent fails carry exactly the same information: none.
-
-## Open fork: what the session drives
-
-`bench_observe` / `bench_act` need a driver behind them. Two designs, and the
-choice shapes the whole package:
-
-**A. Browser driver.** The server owns a headless browser against the real gym
-target. Maximum fidelity — real shadow roots, real remount churn, real async
-evidence. Costs a Playwright dependency, real wall-clock per episode, and
-limits throughput to roughly one episode per several seconds.
-
-**B. Synthetic driver.** The server serves a bounded graph straight from the
-generator, which already produces the full topology as data. Fully
-deterministic, no browser, milliseconds per episode — so thousands of episodes
-can run for statistical power, and the adversarial mechanics that actually
-matter to a *reasoning* agent (semantic drift, near-duplicates, decoys, delayed
-evidence, stale handles, misleading metadata) all survive. What it loses is DOM
-realism: shadow boundaries and wrapper depth stop being real obstacles.
-
-**Recommendation: build B first, keep A as a second implementation.** An agent
-playing over MCP never parses DOM anyway — it consumes whatever the server
-sends. DOM realism is what stresses a *browser automation library* like Taxis;
-reasoning quality is what this benchmark scores. B gets statistical power now
-and A remains available as a fidelity mode, because both sit behind one
-`BenchDriver` interface.
-
-The session state machine is written against that interface, so this fork can
-be settled without rewriting the server.
+Both drivers implement one `BenchDriver` interface, so the fidelity mode can be
+added without touching the session state machine. See "Settled: the synthetic
+driver is primary" above for which is on the critical path and why.

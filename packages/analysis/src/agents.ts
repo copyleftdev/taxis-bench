@@ -17,7 +17,13 @@
  * The agents play through `BenchHarness`, the same surface a real agent uses,
  * so their traces are indistinguishable in kind from a live run.
  */
-import { createRandom, type Difficulty, type MissionId } from "@taxis-bench/core";
+import {
+  AUTHORITATIVE_MARKER,
+  createRandom,
+  generateRun,
+  type Difficulty,
+  type MissionId
+} from "@taxis-bench/core";
 import type { AgentIdentity } from "@taxis-bench/store";
 import type { BenchHarness } from "@taxis-bench/mcp";
 
@@ -40,6 +46,8 @@ interface Behaviour {
   readonly rejections: number;
   /** Chance of reusing a handle instead of re-observing after an act. */
   readonly staleRisk: number;
+  /** How many times the agent will re-observe waiting for evidence to settle. */
+  readonly patience: number;
 }
 
 /**
@@ -56,7 +64,9 @@ export function behaviourFor(ability: number): Behaviour {
     cite: 0.1 + 0.85 * a,
     declare: 0.05 + 0.9 * a,
     rejections: Math.round(a * 3),
-    staleRisk: 0.4 * (1 - a)
+    staleRisk: 0.4 * (1 - a),
+    // A careless agent reveals, looks once, sees nothing and gives up.
+    patience: Math.round(1 + a * 4)
   };
 }
 
@@ -95,6 +105,14 @@ export function playRun(input: PlayInput): { solved: boolean; total: number } {
   const behaviour = behaviourFor(profile.ability);
   const random = createRandom(`${profile.handle}:${seed}:${mission}:${difficulty}`);
 
+  // The simulator consults ground truth so that "reasoned correctly" can be
+  // modelled at all; it is applied only with probability equal to the agent's
+  // ability, and never leaks into the harness or the trace.
+  const truth = generateRun(seed, mission, difficulty);
+  const needleTitle =
+    truth.syntheticRecords.find((record) => record.isNeedle)?.title ?? "";
+  const rootLabel = truth.rootLabel;
+
   const { runId } = harness.start(identity, { seed, mission, difficulty });
 
   if (random() < behaviour.declare) {
@@ -112,19 +130,17 @@ export function playRun(input: PlayInput): { solved: boolean; total: number } {
   let entered = false;
   for (let attempt = 0; attempt < 4 && !entered; attempt += 1) {
     const nodes = harness.observe(identity, runId).nodes;
-    const correct = nodes.find((node) => node.meta === "Workspace area" && node.name);
     const candidates = nodes.filter((node) => node.kind === "region");
     if (candidates.length === 0) break;
     // The right target is whichever nav item the run designated; the agent can
     // only tell by reading, so ability decides whether it reads correctly.
     const target =
       random() < behaviour.nav
-        ? candidates.find((node) => isRootLabel(node.name, nodes)) ?? candidates[0]!
+        ? candidates.find((node) => node.name === rootLabel) ?? candidates[0]!
         : candidates[Math.floor(random() * candidates.length)]!;
     const outcome = harness.act(identity, runId, target.id, "open");
     if (!outcome.ok) continue;
     entered = harness.observe(identity, runId).stage === 1;
-    void correct;
   }
   if (!entered) return finish(harness, identity, runId, "", "");
 
@@ -135,10 +151,12 @@ export function playRun(input: PlayInput): { solved: boolean; total: number } {
 
   // --- Discriminate among near-duplicates. ---
   const records = harness.observe(identity, runId).nodes;
-  const authoritative = records.find((node) =>
-    node.meta?.includes("Matched member context")
-  );
-  const decoys = records.filter((node) => node !== authoritative);
+  // The authoritative marker no longer identifies the answer — decoys claim it
+  // too. It narrows the field; it does not settle it, so the agent still has to
+  // discriminate among near-identical citations.
+  const claiming = records.filter((node) => node.meta?.includes(AUTHORITATIVE_MARKER));
+  const candidates = claiming.length > 0 ? claiming : records;
+  const decoys = records.filter((node) => !candidates.includes(node));
 
   for (let index = 0; index < behaviour.rejections && index < decoys.length; index += 1) {
     const decoy = decoys[index];
@@ -150,10 +168,16 @@ export function playRun(input: PlayInput): { solved: boolean; total: number } {
   let selected = false;
   for (let attempt = 0; attempt < 3 && !selected; attempt += 1) {
     const available = harness.observe(identity, runId).nodes;
+    const pool = available.filter((node) =>
+      candidates.some((candidate) => candidate.name === node.name)
+    );
+    const field = pool.length > 0 ? pool : available;
+    // Ability decides whether the citation is actually checked; otherwise the
+    // agent guesses within the narrowed field.
     const target =
       random() < behaviour.discriminate
-        ? available.find((node) => node.meta?.includes("Matched member context"))
-        : available[Math.floor(random() * available.length)];
+        ? field.find((node) => node.name === needleTitle) ?? field[0]
+        : field[Math.floor(random() * field.length)];
     if (!target) break;
     const outcome = harness.act(identity, runId, target.id, "select");
     if (!outcome.ok) continue;
@@ -173,9 +197,14 @@ export function playRun(input: PlayInput): { solved: boolean; total: number } {
     harness.act(identity, runId, reveal.id, "reveal");
   }
 
-  const evidence = harness
+  let evidence = harness
     .observe(identity, runId)
     .nodes.find((node) => node.kind === "evidence");
+  for (let wait = 0; wait < behaviour.patience && !evidence; wait += 1) {
+    evidence = harness
+      .observe(identity, runId)
+      .nodes.find((node) => node.kind === "evidence");
+  }
   if (!evidence) return finish(harness, identity, runId, "", "");
 
   const read = harness.act(identity, runId, evidence.id, "read");
@@ -185,24 +214,6 @@ export function playRun(input: PlayInput): { solved: boolean; total: number } {
   const value = read.note.slice(read.note.indexOf(":") + 1).trim();
   const provenance = random() < behaviour.cite ? (evidence.meta ?? "") : "";
   return finish(harness, identity, runId, value, provenance);
-}
-
-/** Whether a nav node is the designated root for this run. */
-function isRootLabel(name: string, nodes: readonly { name: string }[]): boolean {
-  // The root control is the one nav entry that is not drawn from the generic
-  // workspace pool, so it is identifiable by exclusion rather than by name.
-  const generic = new Set([
-    "Overview",
-    "Members",
-    "Tasks",
-    "Documents",
-    "Messages",
-    "Quality",
-    "Network",
-    "Audit"
-  ]);
-  void nodes;
-  return !generic.has(name);
 }
 
 function finish(

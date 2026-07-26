@@ -17,7 +17,9 @@ const START = {
   mission: "coverage-termination",
   difficulty: "merciless"
 } as const;
-const EXPECTED = generateRun(START.seed, START.mission, START.difficulty).needle;
+const RUN = generateRun(START.seed, START.mission, START.difficulty);
+const EXPECTED = RUN.needle;
+const NEEDLE_TITLE = RUN.syntheticRecords.find((r) => r.isNeedle)?.title ?? "";
 
 interface ToolResult {
   isError?: boolean;
@@ -176,7 +178,7 @@ test("a full run plays over MCP and is recallable through the transport", async 
       reason: "Year is one early for this segment"
     });
   }
-  const needle = records.find((node) => node.meta?.includes("Matched member context"));
+  const needle = records.find((node) => node.name === NEEDLE_TITLE);
   assert.ok(needle);
   await call(client, "bench_act", { runId, nodeId: needle.id, action: "select" });
   await call(client, "bench_act", {
@@ -184,7 +186,10 @@ test("a full run plays over MCP and is recallable through the transport", async 
     nodeId: (await nodesOf())[0]!.id,
     action: "reveal"
   });
-  const evidence = (await nodesOf()).find((node) => node.kind === "evidence");
+  let evidence = (await nodesOf()).find((node) => node.kind === "evidence");
+  for (let wait = 0; wait < 8 && !evidence; wait += 1) {
+    evidence = (await nodesOf()).find((node) => node.kind === "evidence");
+  }
   assert.ok(evidence);
   await call(client, "bench_act", { runId, nodeId: evidence.id, action: "read" });
 

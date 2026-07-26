@@ -17,7 +17,12 @@ const START = {
 // Derived, never hardcoded: the answer is seed-generated, so a literal here
 // would silently rot the moment the generator changes — and pinning it is the
 // exact habit that let a four-string answer space survive unnoticed.
-const EXPECTED = generateRun(START.seed, START.mission, START.difficulty).needle;
+const RUN = generateRun(START.seed, START.mission, START.difficulty);
+const EXPECTED = RUN.needle;
+// Decoys now claim the authoritative marker too, so the needle record can only
+// be identified from the generator — which is the point of removing the tell.
+const NEEDLE_TITLE =
+  RUN.syntheticRecords.find((record) => record.isNeedle)?.title ?? "";
 const NEEDLE = EXPECTED.value;
 const PROOF = EXPECTED.proof;
 
@@ -50,10 +55,14 @@ function solve(harness: BenchHarness, identity: AgentIdentity): string {
   harness.act(identity, runId, harness.observe(identity, runId).nodes[0]!.id, "open");
   const needle = harness
     .observe(identity, runId)
-    .nodes.find((node) => node.meta?.includes("Matched member context"));
+    .nodes.find((node) => node.name === NEEDLE_TITLE);
   assert.ok(needle);
   harness.act(identity, runId, needle.id, "select");
   harness.act(identity, runId, harness.observe(identity, runId).nodes[0]!.id, "reveal");
+  // Evidence may settle over several observations at this difficulty.
+  for (let wait = 0; wait < 8; wait += 1) {
+    if (harness.observe(identity, runId).nodes.some((n) => n.kind === "evidence")) break;
+  }
   return runId;
 }
 

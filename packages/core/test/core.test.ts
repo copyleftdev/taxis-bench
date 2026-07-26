@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
+  AUTHORITATIVE_MARKER,
   generateRun,
   missions,
   scoreRun,
@@ -339,4 +340,59 @@ test("a harder run carries a higher baseline", () => {
 
 test("scoring is pure: identical telemetry yields an identical scorecard", () => {
   assert.deepEqual(scoreRun(telemetry()), scoreRun(telemetry()));
+});
+
+test("difficulty tiers nest: a harder tier keeps every lever of the easier one", () => {
+  // Not merely tidy — when tiers resampled which mutations applied, a measured
+  // run could draw the biting levers while a hostile run missed them, and the
+  // ladder had no rungs. IRT measured this as three indistinguishable tiers.
+  for (const mission of missions) {
+    for (const seed of PROBE_SEEDS.slice(0, 12)) {
+      const ids = (difficulty: "measured" | "hostile" | "merciless") =>
+        generateRun(seed, mission.id, difficulty).mutations.map((m) => m.id);
+      const measured = ids("measured");
+      const hostile = ids("hostile");
+      const merciless = ids("merciless");
+      for (const id of measured) {
+        assert.ok(hostile.includes(id), `${mission.id}/${seed}: hostile dropped ${id}`);
+      }
+      for (const id of hostile) {
+        assert.ok(merciless.includes(id), `${mission.id}/${seed}: merciless dropped ${id}`);
+      }
+      assert.ok(merciless.length > measured.length);
+    }
+  }
+});
+
+test("the authoritative record does not advertise itself at high difficulty", () => {
+  // Two free tells used to identify the answer without comparing any values:
+  // a marker only it carried, and a citation-shaped subtitle only it had.
+  let contested = 0;
+  for (const seed of PROBE_SEEDS.slice(0, 20)) {
+    const run = generateRun(seed, "coverage-termination", "merciless");
+    const claiming = run.syntheticRecords.filter((r) => r.meta === AUTHORITATIVE_MARKER);
+    if (claiming.length > 1) contested += 1;
+  }
+  assert.ok(
+    contested > 10,
+    `only ${contested} of 20 merciless runs had a contested marker`
+  );
+});
+
+test("every decoy carries citation-shaped provenance, not a label-value tell", () => {
+  for (const mission of missions) {
+    const run = generateRun(SEED, mission.id, "merciless");
+    for (const record of run.syntheticRecords) {
+      if (record.isNeedle) continue;
+      assert.notEqual(
+        record.subtitle,
+        run.needle.proof,
+        "a decoy must not carry the genuine provenance verbatim"
+      );
+      assert.ok(
+        !record.subtitle.startsWith(`${mission.needleLabel}:`),
+        `decoy subtitle "${record.subtitle}" announces itself as a label-value pair`
+      );
+    }
+  }
 });

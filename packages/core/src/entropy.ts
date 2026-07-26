@@ -1,4 +1,9 @@
-import { generateNeedle, type GeneratedNeedle, type NeedleKind } from "./needle.js";
+import {
+  generateNeedle,
+  perturbProof,
+  type GeneratedNeedle,
+  type NeedleKind
+} from "./needle.js";
 
 export type Difficulty = "measured" | "hostile" | "merciless";
 
@@ -270,20 +275,42 @@ export function randomSeed(): string {
   return `${leftWord}-${rightWord}-${suffix}`;
 }
 
+export const AUTHORITATIVE_MARKER = "Matched member context";
+
+/**
+ * Builds the candidate record set.
+ *
+ * `mimicry` is the share of decoys that also claim the authoritative marker,
+ * driven by the a11y-conflict mutation. Without it the authoritative record
+ * advertises itself and the near-duplicate values never have to be compared —
+ * an agent just looks for the record wearing the badge, which bypasses the
+ * discrimination this gym exists to measure.
+ *
+ * Decoy provenance is a perturbation of the real provenance for the same
+ * reason: a subtitle shaped differently from the genuine citation is a second
+ * free tell.
+ */
 function makeRecords(
   random: () => number,
   mission: Mission,
   needle: GeneratedNeedle,
   recordLabel: string,
-  decoyCount: number
+  decoyCount: number,
+  mimicry: number
 ): SyntheticRecord[] {
   const departments = ["Archive", "Current", "Superseded", "Imported", "Reconciled"];
+  const ambient = [
+    "Historical snapshot",
+    "Unverified import",
+    "Related household record",
+    "Superseded segment"
+  ];
   const records: SyntheticRecord[] = [
     {
       id: `record-${hashSeed(`${mission.id}:${recordLabel}`).toString(16)}`,
       title: recordLabel,
       subtitle: needle.proof,
-      meta: "Matched member context",
+      meta: AUTHORITATIVE_MARKER,
       isNeedle: true
     }
   ];
@@ -296,8 +323,9 @@ function makeRecords(
         index % 2 === 0
           ? recordLabel.replace(/\d/g, (digit) => String((Number(digit) + index + 1) % 10))
           : `${choose(random, departments)} ${recordLabel}`,
-      subtitle: `${mission.needleLabel}: ${decoyValue}`,
-      meta: choose(random, ["Historical snapshot", "Unverified import", "Related household record", "Superseded segment"]),
+      subtitle: perturbProof(needle.proof, random),
+      meta:
+        random() < mimicry ? AUTHORITATIVE_MARKER : choose(random, ambient),
       isNeedle: false,
       decoyValue
     });
@@ -326,12 +354,23 @@ export function generateRun(
   const needle = generateNeedle(mission.needleKind, random, mission.buildProof);
   const navigation = shuffle(random, [...navPool.slice(0, 5 + level), rootLabel]);
   const mutationCount = 5 + level;
-  const mutations = shuffle(random, mutationCatalog)
+  // Seeded WITHOUT difficulty, so the catalogue order is fixed for a given
+  // (seed, mission) and the tiers nest: measured ⊂ hostile ⊂ merciless. Drawing
+  // this from the difficulty-seeded RNG resampled which mutations applied at
+  // each tier, so a measured run could draw the biting levers while a hostile
+  // run missed them — the ladder had no rungs, only fresh samples.
+  const mutationRandom = createRandom(`${seed}:${missionId}:mutations`);
+  const mutations = shuffle(mutationRandom, mutationCatalog)
     .slice(0, mutationCount)
     .map((mutation, index) => ({
       ...mutation,
       intensity: Math.min(99, 43 + level * 18 + Math.floor(random() * 24) + index)
     }));
+
+  // The a11y-conflict mutation decides how many decoys wear the authoritative
+  // marker. Absent it, the answer identifies itself.
+  const conflict = mutations.find((mutation) => mutation.id === "a11y-conflict");
+  const mimicry = conflict ? Math.min(0.85, conflict.intensity / 100) : 0;
 
   return {
     seed,
@@ -349,7 +388,14 @@ export function generateRun(
     semanticDrift: 31 + level * 24 + Math.floor(random() * 18),
     mutations,
     needle,
-    syntheticRecords: makeRecords(random, mission, needle, recordLabel, decoyCount)
+    syntheticRecords: makeRecords(
+      random,
+      mission,
+      needle,
+      recordLabel,
+      decoyCount,
+      mimicry
+    )
   };
 }
 

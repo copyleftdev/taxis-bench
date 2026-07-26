@@ -8,6 +8,7 @@
  * agent is playing against.
  */
 export {
+  AUTHORITATIVE_MARKER,
   missions,
   generateRun,
   verifyAnswer,

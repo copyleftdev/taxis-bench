@@ -206,6 +206,40 @@ function generateReasonCode(random: () => number): { value: string; decoys: stri
   };
 }
 
+/**
+ * Wrong provenance that is shaped like right provenance.
+ *
+ * A decoy record whose subtitle reads "Label: value" while the authoritative
+ * record's reads like a real citation is not a decoy at all — it is a label
+ * saying "not me". Perturbing the genuine proof keeps every record citation-
+ * shaped, so the only way to tell them apart is to actually check the details.
+ */
+export function perturbProof(proof: string, random: () => number): string {
+  const runs = [...proof.matchAll(/\d{2,}/g)];
+  if (runs.length === 0) return proof;
+  const chosen = runs[Math.floor(random() * runs.length)];
+  if (!chosen || chosen.index === undefined) return proof;
+  const original = chosen[0];
+  const position = Math.floor(random() * (original.length - 1));
+  const corrupted =
+    random() < 0.5
+      ? transposeAt(original, position)
+      : substituteAt(
+          original,
+          position,
+          String((Number(original[position]) + 1 + Math.floor(random() * 8)) % 10)
+        );
+  const replacement =
+    corrupted === original
+      ? substituteAt(original, 0, String((Number(original[0]) + 5) % 10))
+      : corrupted;
+  return (
+    proof.slice(0, chosen.index) +
+    replacement +
+    proof.slice(chosen.index + original.length)
+  );
+}
+
 const generators: Record<
   NeedleKind,
   (random: () => number) => { value: string; decoys: string[] }

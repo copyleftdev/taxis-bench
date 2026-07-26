@@ -77,13 +77,42 @@ function opaqueId(run: RunConfig, version: number, discriminator: string): strin
  * boundaries and wrapper depth are obstacles for a browser automation library,
  * not for an agent consuming a graph protocol.
  */
+/**
+ * Graph-native analogues of the run's difficulty mutations.
+ *
+ * The generator computes eight levers; a first version of this driver consumed
+ * two, on the reasoning that the rest were DOM-realism concerns a graph
+ * protocol cannot express. Measurement showed that was wrong in an expensive
+ * way — with six levers inert the difficulty tiers did not discriminate at all.
+ * Most of them do have honest graph analogues; they just have to be built.
+ *
+ * `late-evidence` becomes settling time measured in observations rather than
+ * milliseconds: revealing does not immediately produce evidence, and an agent
+ * that assumes its act completed finds nothing to read. Deterministic and
+ * instant, so throughput is unaffected.
+ */
+interface Pressure {
+  /** Observations required after a reveal before evidence materializes. */
+  readonly settleObservations: number;
+}
+
+function pressureFor(run: RunConfig): Pressure {
+  const late = run.mutations.find((mutation) => mutation.id === "late-evidence");
+  return {
+    settleObservations: late ? 1 + Math.floor(late.intensity / 45) : 0
+  };
+}
+
 export class SyntheticDriver implements BenchDriver {
   private version = 1;
   private stage = 0;
   private registry = new Map<string, Target>();
   private revealed = false;
+  private settling = 0;
+  private readonly pressure: Pressure;
 
   constructor(private readonly run: RunConfig) {
+    this.pressure = pressureFor(run);
     this.rebuild();
   }
 
@@ -154,7 +183,7 @@ export class SyntheticDriver implements BenchDriver {
       });
     }
 
-    if (this.stage === 4 && this.revealed) {
+    if (this.stage === 4 && this.revealed && this.settling <= 0) {
       add("evidence", {
         role: "evidence",
         node: {
@@ -170,6 +199,12 @@ export class SyntheticDriver implements BenchDriver {
   }
 
   observe(): BenchObservation {
+    // Evidence settles over observations, not wall-clock: an agent that acts and
+    // assumes the result is present finds an empty stage and has to look again.
+    if (this.settling > 0) {
+      this.settling -= 1;
+      if (this.settling === 0) this.rebuild();
+    }
     return {
       graphVersion: this.version,
       stage: this.stage,
@@ -178,7 +213,7 @@ export class SyntheticDriver implements BenchDriver {
   }
 
   evidenceVisible(): boolean {
-    return this.stage === 4 && this.revealed;
+    return this.stage === 4 && this.revealed && this.settling <= 0;
   }
 
   act(nodeId: string, action: BenchAction): ActOutcome {
@@ -233,7 +268,11 @@ export class SyntheticDriver implements BenchDriver {
       case "reveal":
         this.stage = 4;
         this.revealed = true;
-        note = "Authoritative evidence returned.";
+        this.settling = this.pressure.settleObservations;
+        note =
+          this.settling > 0
+            ? "Request accepted. The carrier has not returned the record yet."
+            : "Authoritative evidence returned.";
         break;
       case "evidence":
         note = `${this.run.mission.needleLabel}: ${this.run.needle.value}`;

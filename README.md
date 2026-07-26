@@ -17,8 +17,9 @@ library's acceptance target. This project is the benchmark as its own product.
 A conventional web-agent benchmark reports one bit: did the agent emit the right
 string. That bit cannot tell you whether the agent reasoned to the evidence or
 guessed a near-duplicate and got lucky — and in this gym the decoys are
-transposition-distance near-misses (`09/30/2026` against `09/30/2025`;
-`PA-77K-1042` against `PA-77K-1402`), so luck is a real confound.
+transposition-distance near-misses of the run's own generated answer (a date
+against the same day a year earlier; a reference against itself with two digits
+swapped), so luck is a real confound.
 
 Scoring is therefore dimensional. Correctness gates the scorecard; above that
 gate, four weighted dimensions describe the quality of the reasoning:
@@ -225,10 +226,20 @@ Validated against a scripted population of seven agents at known competence
 levels: the fit recovers their ordering at **Spearman 1.000** from ground truth
 it never saw.
 
-Its first finding is about this benchmark rather than any agent — **the three
-difficulty tiers do not discriminate**, and 28 of 60 items carry no information
-at all. The cause is structural: the synthetic driver reads two of the eight
-difficulty levers `generateRun` produces. See
+Its first finding was about this benchmark rather than any agent: the three
+difficulty tiers did not discriminate at all, and 28 of 60 items carried no
+information. Three causes — the driver consumed two of eight difficulty levers,
+the authoritative record advertised itself so near-duplicates never had to be
+compared, and the tiers were not nested, so a *measured* run could draw harder
+mutations than a *hostile* one. After fixing all three:
+
+| Tier | Zero-information items | Mean pass | Mean discrimination |
+| --- | --- | --- | --- |
+| measured | 14 / 20 | 91% | 2.81 |
+| hostile | 10 / 20 | 87% | 3.37 |
+| merciless | **3 / 20** | **71%** | **3.63** |
+
+Monotone in all three columns. See
 [`docs/benchmark-design.md`](docs/benchmark-design.md).
 
 ```bash
@@ -284,10 +295,14 @@ gates the scorecard, that chains detect alteration, dropping, and reordering,
 that recall never leaks another agent's trace, that a cached handle is refused,
 and that a full run plays over a real MCP client connection.
 
-## Open decision
+## The driver question, settled
 
-`docs/benchmark-design.md` documents one unresolved fork: whether the session
-drives a real headless browser (fidelity) or serves the generated topology
-directly (throughput). The synthetic driver is implemented and recommended
-first; both sit behind one `BenchDriver` interface, so the choice does not
-require rewriting the server.
+The session serves the generated topology as a graph rather than driving a real
+browser. That was settled by measurement, not preference: once the missing
+difficulty levers were built as graph-native analogues, the synthetic driver
+carried a monotone difficulty ladder at milliseconds per episode.
+
+A browser driver remains worth building for fidelity claims — "this works
+against a real DOM" is a different assertion from "this reasons well" — and
+implements the same `BenchDriver` interface. It is no longer on the critical
+path for difficulty, throughput, or curriculum work.
