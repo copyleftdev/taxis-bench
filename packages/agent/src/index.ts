@@ -5,7 +5,7 @@
  * surface. Billed: every episode makes provider calls.
  */
 export { complete, redact, type ChatMessage, type ToolSpec, type Usage } from "./openrouter.js";
-export { runEpisode, type EpisodeResult, type EpisodeSpec, type RunEpisodeOptions } from "./runner.js";
+export { provisionAgent, runEpisode, type AgentTicket, type EpisodeResult, type EpisodeSpec, type RunEpisodeOptions } from "./runner.js";
 export {
   planSeeds,
   planIncompleteDesign,

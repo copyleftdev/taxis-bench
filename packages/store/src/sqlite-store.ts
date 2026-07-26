@@ -263,6 +263,13 @@ export class SqliteTraceStore {
    * This is the analysis surface. Because scoring is a projection of the trace
    * rather than stored state, an outcome is read back out of the `run.scored`
    * event that recorded it — so nothing here can disagree with the trace.
+   *
+   * The join is deliberately LEFT. A run that exhausts its budget without
+   * submitting produces no `run.scored` event, and an inner join silently drops
+   * it: a live sweep of 72 runs returned 50, every one of them solved, because
+   * every failure had simply vanished. A registered run that never scored is an
+   * unsolved run, not a nonexistent one, and reporting only survivors would put
+   * a 100% pass rate on every board.
    */
   runOutcomes(): readonly RunOutcome[] {
     const rows = this.db
@@ -270,12 +277,14 @@ export class SqliteTraceStore {
         `SELECT r.run_id, r.agent_id, r.seed, r.mission, r.difficulty,
                 r.partition, e.detail_json
            FROM runs r
-           JOIN events e ON e.run_id = r.run_id AND e.kind = 'run.scored'
+           LEFT JOIN events e ON e.run_id = r.run_id AND e.kind = 'run.scored'
           ORDER BY r.started_at`
       )
       .all() as Row[];
     return rows.map((row) => {
-      const detail = JSON.parse(text(row, "detail_json")) as {
+      // Absent for a run that never reached submission.
+      const raw = nullableText(row, "detail_json");
+      const detail = (raw === null ? {} : JSON.parse(raw)) as {
         solved?: unknown;
         total?: unknown;
         baseline?: unknown;

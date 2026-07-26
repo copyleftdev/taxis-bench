@@ -9,7 +9,12 @@
  *   OPENROUTER_API_KEY=... TAXIS_BENCH_PARTITION_KEY=... \
  *     npm run bench:live -- --models anthropic/claude-sonnet-5,deepseek/deepseek-v4-flash
  */
-import { runEpisode, type EpisodeResult, type EpisodeSpec } from "./runner.js";
+import {
+  provisionAgent,
+  runEpisode,
+  type EpisodeResult,
+  type EpisodeSpec
+} from "./runner.js";
 import { planIncompleteDesign, planSeeds, type PartitionFilter } from "./seeds.js";
 
 process.removeAllListeners("warning");
@@ -115,6 +120,8 @@ process.stdout.write(
 const results: EpisodeResult[] = [];
 for (const model of models) {
   process.stdout.write(`${model}\n`);
+  // One identity per model, so its runs accumulate under a single record.
+  const ticket = await provisionAgent({ model, partitionKey, storePath });
   for (const spec of byModel.get(model) ?? []) {
     process.stdout.write(`  ${spec.seed} (${spec.mode})\n`);
     const { result, store } = await runEpisode(spec, {
@@ -122,6 +129,7 @@ for (const model of models) {
       model,
       partitionKey,
       storePath,
+      ticket,
       maxTurns,
       onEvent: (line) => process.stdout.write(`${line}\n`)
     });

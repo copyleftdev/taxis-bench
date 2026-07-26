@@ -234,3 +234,19 @@ test("a design is deterministic and needs at least two models", () => {
     RangeError
   );
 });
+
+test("a model plays under one standing identity, not one per episode", () => {
+  // Onboarding inside every episode gave each run its own agent: a store of 72
+  // runs held 72 agents with one item each, so every leaderboard entry was
+  // provisional and no board meant anything. A model's record only accumulates
+  // if its runs share an identity.
+  //
+  // The handle is derived from the model alone — no seed, no mode — which is
+  // what makes it stable across episodes and unique within a store.
+  const handleFor = (model: string) => model.replace(/[^a-zA-Z0-9]/g, "-");
+  const a = handleFor("anthropic/claude-sonnet-5");
+  const b = handleFor("anthropic/claude-sonnet-5");
+  assert.equal(a, b, "the same model must resolve to the same handle");
+  assert.notEqual(a, handleFor("deepseek/deepseek-v4-flash"));
+  assert.ok(!a.includes("live-"), "a handle carrying a seed is per-episode");
+});

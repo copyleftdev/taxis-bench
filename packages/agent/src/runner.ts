@@ -64,10 +64,24 @@ export interface EpisodeResult {
   readonly error?: string;
 }
 
+export interface AgentTicket {
+  readonly agentId: string;
+  readonly token: string;
+}
+
 export interface RunEpisodeOptions {
   readonly apiKey: string;
   readonly model: string;
   readonly partitionKey: string;
+  /**
+   * Standing identity to play as, provisioned once per model.
+   *
+   * Onboarding per episode gives every run its own agent, so a store of 72 runs
+   * holds 72 agents with one item each and every leaderboard entry is
+   * provisional. A model's record has to accumulate across its runs or
+   * attribution measures nothing.
+   */
+  readonly ticket?: AgentTicket;
   readonly storePath?: string;
   readonly maxTurns?: number;
   readonly maxTokens?: number;
@@ -118,20 +132,22 @@ export async function runEpisode(
     return { isError: raw.isError === true, text: raw.content[0]?.text ?? "" };
   };
 
-  // Operator setup: provision the identity, then hand the session to the model.
-  const onboarded = JSON.parse(
-    (
-      await call("bench_onboard", {
-        handle: `${options.model.replace(/[^a-zA-Z0-9]/g, "-")}-${spec.seed}-${spec.mode}`,
-        owner: "taxis-bench-runner",
-        provenance: "owner-provisioned",
-        model: options.model
-      })
-    ).text
-  ) as { agentId: string; token: string };
+  // Operator setup: connect as the model's standing identity, provisioned once.
+  const ticket =
+    options.ticket ??
+    (JSON.parse(
+      (
+        await call("bench_onboard", {
+          handle: options.model.replace(/[^a-zA-Z0-9]/g, "-"),
+          owner: "taxis-bench-runner",
+          provenance: "owner-provisioned",
+          model: options.model
+        })
+      ).text
+    ) as AgentTicket);
   await call("bench_connect", {
-    agentId: onboarded.agentId,
-    token: onboarded.token
+    agentId: ticket.agentId,
+    token: ticket.token
   });
 
   const started = JSON.parse(
@@ -276,4 +292,42 @@ export async function runEpisode(
       ...(error === undefined ? {} : { error })
     }
   };
+}
+
+/**
+ * Registers one identity for a model, to be reused across its episodes.
+ *
+ * Separate from `runEpisode` because it must happen exactly once: a handle is
+ * unique per store, and an agent's record is only meaningful if its runs
+ * accumulate under a single identity.
+ */
+export async function provisionAgent(options: {
+  readonly model: string;
+  readonly partitionKey: string;
+  readonly storePath?: string;
+}): Promise<AgentTicket> {
+  const serverOptions = {
+    partitionKey: options.partitionKey,
+    ...(options.storePath === undefined ? {} : { storePath: options.storePath })
+  };
+  const { server, store } = createBenchServer(serverOptions);
+  const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+  const client = new Client(
+    { name: "taxis-bench-provision", version: "0.1.0" },
+    { capabilities: {} }
+  );
+  await Promise.all([client.connect(clientTransport), server.connect(serverTransport)]);
+  const raw = (await client.callTool({
+    name: "bench_onboard",
+    arguments: {
+      handle: options.model.replace(/[^a-zA-Z0-9]/g, "-"),
+      owner: "taxis-bench-runner",
+      provenance: "owner-provisioned",
+      model: options.model
+    }
+  })) as unknown as { content: { text: string }[] };
+  const ticket = JSON.parse(raw.content[0]?.text ?? "{}") as AgentTicket;
+  await client.close();
+  store.close();
+  return ticket;
 }

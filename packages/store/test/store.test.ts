@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
+  createPartitionPolicy,
   GENESIS_HASH,
   SqliteTraceStore,
   verifyChain,
@@ -241,4 +242,44 @@ test("a trace survives reopening the database", async (t) => {
       await rm(`${file}${suffix}`, { force: true });
     }
   });
+});
+
+test("a run that never submitted is reported as unsolved, not omitted", () => {
+  // A live sweep of 72 runs returned 50 outcomes, every one of them solved,
+  // because runs that exhausted their turn budget never produced a run.scored
+  // event and an inner join dropped them. Every board built on that surface
+  // would have shown a 100% pass rate for every agent. Scripted agents never
+  // exposed it because they always call submit.
+  const db = new SqliteTraceStore(
+    ":memory:",
+    () => Date.now(),
+    createPartitionPolicy("abandoned-run-test-key-0123456789", 20)
+  );
+  const { identity } = db.registerAgent({
+    handle: "abandoner",
+    owner: "o",
+    provenance: "self-declared"
+  });
+  db.openRun({
+    runId: "run_abandoned",
+    agentId: identity.agentId,
+    seed: "abandoned-seed",
+    mission: "coverage-termination",
+    difficulty: "merciless"
+  });
+  db.append({
+    agentId: identity.agentId,
+    runId: "run_abandoned",
+    kind: "run.started",
+    outcome: "ok",
+    summary: "started and never finished"
+  });
+
+  const outcomes = db.runOutcomes();
+  const abandoned = outcomes.find((row) => row.runId === "run_abandoned");
+  assert.ok(abandoned, "a registered run must appear even with no scored event");
+  assert.equal(abandoned.solved, false);
+  assert.equal(abandoned.total, 0);
+  assert.equal(abandoned.reachedWriteSurface, false);
+  db.close();
 });
