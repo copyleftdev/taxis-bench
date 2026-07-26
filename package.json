@@ -1,0 +1,25 @@
+{
+  "name": "taxis-bench",
+  "version": "0.1.0",
+  "private": true,
+  "description": "An elite adversarial benchmark for interface-navigating agents, played through an MCP session.",
+  "type": "module",
+  "workspaces": [
+    "packages/core",
+    "packages/store",
+    "packages/mcp"
+  ],
+  "scripts": {
+    "build": "npm run build -w @taxis-bench/core && npm run build -w @taxis-bench/store && npm run build -w @taxis-bench/mcp",
+    "typecheck": "npm run typecheck -w @taxis-bench/core && npm run typecheck -w @taxis-bench/store && npm run typecheck -w @taxis-bench/mcp",
+    "test": "npm run build && node --experimental-strip-types --test \"packages/*/test/*.test.ts\"",
+    "serve": "node packages/mcp/dist/bin.js",
+    "verify": "npm run typecheck && npm run test"
+  },
+  "engines": {
+    "node": ">=20.9"
+  },
+  "devDependencies": {
+    "typescript": "^5.9.3"
+  }
+}

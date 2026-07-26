@@ -1,0 +1,183 @@
+# Taxis Bench — design
+
+## What this is
+
+An adversarial benchmark for interface-navigating agents, played through an MCP
+session. The agent connects, is given an intent, and works toward an outcome
+that only an independent oracle can confirm. Unlike a one-shot page visit, the
+session observes the agent's *process* — what it believed, when it believed it,
+and what it ruled out — and scores that alongside the answer.
+
+The benchmark inherits the Entropy Gym's core property: `generateRun(seed,
+mission, difficulty)` is pure and total, so the same triple reconstructs an
+identical adversarial topology forever, while the seed space stays unbounded.
+Failures are reproducible; layouts cannot be memorized.
+
+## Why a session, not a page
+
+A conventional web-agent benchmark reports one bit — did the agent emit the
+right string. That bit cannot distinguish:
+
+- an agent that reasoned to the evidence from one that guessed a near-duplicate;
+- an agent that cited correct provenance from one that got the value by luck;
+- an agent that ruled out four decoys from one that never noticed them.
+
+Because the agent plays through a live MCP session, the harness can require it
+to *say what it thinks before it acts*. That single change turns reasoning
+quality into a measurable quantity, and it is the reason this benchmark exists
+as its own project rather than a test fixture.
+
+## Session lifecycle
+
+```
+connect → bench_start → ┌─ bench_observe ─┐
+                        │  bench_declare  │  (repeat)
+                        │  bench_act      │
+                        │  bench_reject   │
+                        └─────────────────┘ → bench_submit → bench_scorecard
+```
+
+| Tool | Purpose |
+| --- | --- |
+| `bench_start` | Open a run for `(seed, mission, difficulty)`. Returns the intent and a run handle. Never returns the outcome. |
+| `bench_observe` | The current bounded graph as opaque node IDs. No selectors, ever. |
+| `bench_declare` | State a hypothesis *before* acting on it, with a confidence. Scored on whether it held up. |
+| `bench_act` | Act on one opaque ID. Every act invalidates prior handles and returns a fresh delta. |
+| `bench_reject` | Name a decoy and say why. Rewarded when the candidate really was a decoy. |
+| `bench_submit` | Submit value + evidence IDs. The oracle answers; the run ends. |
+| `bench_scorecard` | The dimensional result. |
+
+Two rules make the session honest:
+
+1. **Opaque IDs only.** The agent never receives a CSS selector or XPath, so it
+   cannot bypass the semantic layer the benchmark is testing.
+2. **Handles go stale.** Every act bumps the graph version. An agent that
+   caches a node ID across an action gets a typed staleness error rather than a
+   silent wrong target — the same discipline the gym enforces via remounting.
+
+## Scoring
+
+Correctness gates the scorecard: an unsolved run scores zero regardless of how
+well it narrated. Above that gate, four weighted dimensions
+(`packages/core/src/scoring.ts`):
+
+| Dimension | Weight | What it measures |
+| --- | --- | --- |
+| **Provenance** | **0.35** | Correct evidence cited, plus explicit decoy rejections |
+| Precision | 0.25 | Wrong turns into decoy or irrelevant branches |
+| Calibration | 0.25 | Declared hypotheses that survived evidence, confidence-weighted |
+| Efficiency | 0.15 | Actions beyond an optimal floor |
+
+Provenance carries the most weight because the benchmark's thesis is that
+against transposition-distance decoys, emitting the right string is
+substantially luck and knowing why it is right is the actual skill. The weights
+sum to exactly 1 — `scoreRun` clamps the weighted total, so any other sum makes
+the scorecard mean something other than what it says.
+
+### Rejection credit saturates
+
+The provenance dimension is 0.6 citation and 0.4 decoy rejection. The rejection
+half saturates at `REJECTION_SATURATION` (3) correct rejections.
+
+It previously divided by the run's total decoy count, which made full credit
+require enumerating every decoy: on a ten-decoy run, one well-reasoned rejection
+was worth about 2% of the score. That rewarded exhaustiveness rather than
+reasoning and left half the "knowing why" signal nearly inert. Saturating at
+three fixes both — dropping rejections entirely now costs 14%, and a correctly
+reasoned rejection is worth the same on a four-decoy run as on a twenty-decoy
+one.
+
+False rejections still subtract from the same numerator, so an agent cannot farm
+the saturation by rejecting every candidate: three correct plus three false nets
+to zero rejection credit.
+
+The difficulty-derived baseline scales with decoy count and wrapper depth, so a
+merciless run is worth more than a measured one and scores stay comparable
+without normalizing the difficulty signal away. Elapsed time is a small
+tiebreaker capped at 5%, never a dimension — a benchmark that weights latency
+heavily rewards guessing over verification.
+
+### Route reporting
+
+The gym sanctions two solution paths: traversing the adversarial interface
+(`dom`), and correlating the run signature with the runtime resolver (`graph`).
+Both are legitimate. They are reported **separately** and never blended into
+one rate, so "solved" always states which skill was demonstrated.
+
+## Traceability
+
+The trace is the primary artifact. Scores are projections of it, not stored
+state — a scorecard is recomputed from events rather than trusted from a
+counter, so a published result ships with the data that produced it.
+
+Every observable thing becomes one append-only event: observations, acts,
+failed acts, declarations, settlements, rejections, submissions, scoring, and
+the harness's own tool dispatch. There is no `UPDATE` or `DELETE` anywhere in
+the store.
+
+**Hash-chained.** Each event carries the hash of its predecessor, forming a
+per-agent chain from genesis. Altering, reordering, or dropping an event breaks
+every hash after it, and `bench_verify_chain` reports the exact sequence number
+where the chain diverges. For a benchmark whose output is a public number, this
+is the difference between a claim and a receipt.
+
+**Readable by its author.** `bench_recall` returns an agent's own events newest
+first, each with a plain-language summary and an `ok`/`failed` outcome, so an
+agent can answer "what did I just do, and did it work" without private
+bookkeeping — including after a restart. `failuresOnly` narrows it to missteps.
+A wrong turn is recorded as `failed` even though the act itself succeeded,
+because the question the agent needs answered is whether it *worked*, not
+whether it executed.
+
+**The harness runs the same loop.** Tool invocations are appended before
+dispatch and their failures after, so the trace records what the agent asked the
+harness to do and how the harness answered — not just what it did to the gym.
+
+## Identity
+
+Onboarding is a hard precondition, not a formality: every event is attributed,
+so an agent with no identity cannot produce one. The first event in any agent's
+chain is its own registration.
+
+Two provenances, recorded permanently because they change what a score is worth:
+
+| Provenance | Meaning |
+| --- | --- |
+| `self-declared` | The agent introduced itself. Unverified; fine for development and open leaderboards where the handle is just a label. |
+| `owner-provisioned` | A human owner registered the agent and issued its token. Attribution survives dispute. |
+
+Tokens are returned exactly once and stored only as a SHA-256 hash, compared in
+constant time. A failed connection against a known agent is itself traced, so
+credential probing is visible in the record.
+
+Runs are never shared: acting on or reading another agent's run is
+indistinguishable from an unknown run, because cross-agent access would break
+the attribution the whole store depends on.
+
+## Open fork: what the session drives
+
+`bench_observe` / `bench_act` need a driver behind them. Two designs, and the
+choice shapes the whole package:
+
+**A. Browser driver.** The server owns a headless browser against the real gym
+target. Maximum fidelity — real shadow roots, real remount churn, real async
+evidence. Costs a Playwright dependency, real wall-clock per episode, and
+limits throughput to roughly one episode per several seconds.
+
+**B. Synthetic driver.** The server serves a bounded graph straight from the
+generator, which already produces the full topology as data. Fully
+deterministic, no browser, milliseconds per episode — so thousands of episodes
+can run for statistical power, and the adversarial mechanics that actually
+matter to a *reasoning* agent (semantic drift, near-duplicates, decoys, delayed
+evidence, stale handles, misleading metadata) all survive. What it loses is DOM
+realism: shadow boundaries and wrapper depth stop being real obstacles.
+
+**Recommendation: build B first, keep A as a second implementation.** An agent
+playing over MCP never parses DOM anyway — it consumes whatever the server
+sends. DOM realism is what stresses a *browser automation library* like Taxis;
+reasoning quality is what this benchmark scores. B gets statistical power now
+and A remains available as a fidelity mode, because both sit behind one
+`BenchDriver` interface.
+
+The session state machine is written against that interface, so this fork can
+be settled without rewriting the server.
