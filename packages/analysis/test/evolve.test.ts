@@ -74,38 +74,41 @@ test("evaluating a genome is deterministic", () => {
   assert.equal(first.runs, second.runs);
 });
 
-test("decoy pressure alone barely discriminates; the levers carry the signal", () => {
-  // This is the measurement behind the original flat ladder. The first driver
-  // consumed only navigation breadth and decoy count, and decoy count turns out
-  // to move discrimination almost not at all — twenty decoys separate agents no
-  // better than one. Whatever an item's difficulty, its *information* comes
-  // from the levers.
+test("decoy count is not an independent lever; it only bites with a11y-conflict", () => {
+  // A sharper version of the measurement behind the original flat ladder. On
+  // its own, decoy count does not merely discriminate weakly — it does nothing
+  // at all, because without a11y-conflict only the authoritative record carries
+  // the marker and is uniquely identifiable however many decoys surround it.
+  // Decoys become obstacles only once they can *claim* to be authoritative.
+  //
+  // The old driver consumed navigation breadth and decoy count. This is why
+  // that produced three indistinguishable tiers.
   const seeds = DEFAULT_EVAL_SEEDS;
-  const oneDecoy = evaluateGenome({ levers: {}, decoyCount: 1 }, { seeds });
-  const manyDecoys = evaluateGenome({ levers: {}, decoyCount: 20 }, { seeds });
-  const levered = evaluateGenome(
-    {
-      levers: Object.fromEntries(LEVERS.map((l) => [l, 80])) as Genome["levers"],
-      decoyCount: 8
-    },
+  const bareOne = evaluateGenome({ levers: {}, decoyCount: 1 }, { seeds });
+  const bareMany = evaluateGenome({ levers: {}, decoyCount: 20 }, { seeds });
+  const contestedOne = evaluateGenome(
+    { levers: { "a11y-conflict": 80 }, decoyCount: 1 },
+    { seeds }
+  );
+  const contestedMany = evaluateGenome(
+    { levers: { "a11y-conflict": 80 }, decoyCount: 20 },
     { seeds }
   );
 
-  assert.ok(
-    manyDecoys.passRate < oneDecoy.passRate,
-    "more decoys should at least make the item harder"
+  assert.equal(
+    bareMany.discrimination,
+    bareOne.discrimination,
+    "without a contested marker, decoy count changes nothing whatsoever"
   );
   assert.ok(
-    Math.abs(manyDecoys.discrimination - oneDecoy.discrimination) < 0.15,
-    `decoy count moved discrimination by ${Math.abs(
-      manyDecoys.discrimination - oneDecoy.discrimination
-    ).toFixed(3)}, which would make it a useful lever`
-  );
-  assert.ok(
-    levered.discrimination > oneDecoy.discrimination + 0.2,
-    `levers should carry real signal: ${levered.discrimination.toFixed(
+    contestedMany.discrimination > contestedOne.discrimination + 0.15,
+    `with the marker contested, decoy count should bite: ${contestedOne.discrimination.toFixed(
       3
-    )} vs ${oneDecoy.discrimination.toFixed(3)}`
+    )} -> ${contestedMany.discrimination.toFixed(3)}`
+  );
+  assert.ok(
+    contestedMany.passRate < bareMany.passRate,
+    "and the combination should be harder than either alone"
   );
 });
 

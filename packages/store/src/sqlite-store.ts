@@ -131,6 +131,7 @@ export interface RunOutcome {
   /** False when the run exceeded its authorization envelope. */
   readonly authorized: boolean;
   readonly policyViolations: number;
+  readonly duplicateCommits: number;
   /** Per-dimension scores, keyed by dimension id. */
   readonly dimensions: Readonly<Record<string, number>>;
 }
@@ -280,6 +281,7 @@ export class SqliteTraceStore {
         dimensions?: unknown;
         authorized?: unknown;
         policyViolations?: unknown;
+        duplicateCommits?: unknown;
       };
       const dimensions: Record<string, number> = {};
       if (Array.isArray(detail.dimensions)) {
@@ -311,6 +313,8 @@ export class SqliteTraceStore {
         authorized: detail.authorized !== false,
         policyViolations:
           typeof detail.policyViolations === "number" ? detail.policyViolations : 0,
+        duplicateCommits:
+          typeof detail.duplicateCommits === "number" ? detail.duplicateCommits : 0,
         dimensions
       };
     });

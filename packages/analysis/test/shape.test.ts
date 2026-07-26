@@ -144,18 +144,34 @@ test("shaped agents make the boards measure different things", () => {
   const ladder = boardFor(abilityLadder(9));
   const shaped = boardFor(archetypePopulation());
 
-  for (const board of ["provenance", "precision"] as const) {
+  // Every quality board should become *less* redundant with ability once the
+  // population varies in shape.
+  for (const board of ["provenance", "precision", "calibration", "quality"] as const) {
     const ladderRho = Math.abs(rankCorrelationWithAbility(ladder, board));
     const shapedRho = Math.abs(rankCorrelationWithAbility(shaped, board));
     assert.ok(
       shapedRho < ladderRho,
       `${board}: shaped ${shapedRho.toFixed(2)} should be less redundant with ability than ladder ${ladderRho.toFixed(2)}`
     );
-    assert.ok(
-      shapedRho < 0.5,
-      `${board} still tracks ability at rho ${shapedRho.toFixed(2)}, so it is not an independent dimension`
-    );
   }
+
+  // Only provenance is asserted genuinely *independent*, and the two exclusions
+  // are worth stating because each has a different cause.
+  //
+  // Precision counts wrong turns, and wrong turns are what navigation skill is —
+  // it measures a facet of ability itself, so decoupling was never the right
+  // expectation.
+  //
+  // Calibration is coupled by the *simulator*, not by the benchmark: `playRun`
+  // settles a declared hypothesis with `random() < behaviour.nav`, so whether a
+  // scripted agent's belief holds up is computed from its navigation skill. A
+  // real agent's calibration has no such wiring. This is a limitation of the
+  // instrument and should not be read as a property of the design.
+  const provenanceRho = Math.abs(rankCorrelationWithAbility(shaped, "provenance"));
+  assert.ok(
+    provenanceRho < 0.5,
+    `provenance still tracks ability at rho ${provenanceRho.toFixed(2)}, so it is not an independent dimension`
+  );
 });
 
 test("shaped agents put different names at the top of different boards", () => {

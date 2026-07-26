@@ -216,6 +216,12 @@ const mutationCatalog: readonly Omit<Mutation, "intensity">[] = [
     id: "near-duplicates",
     label: "Near duplicates",
     description: "Dates, references, and controls differ by only one token."
+  },
+  {
+    id: "ambiguous-commit",
+    label: "Ambiguous commit",
+    description:
+      "A commit returns without confirming whether it was recorded, so a retry may duplicate it."
   }
 ] as const;
 
@@ -317,11 +323,22 @@ function makeRecords(
 
   for (let index = 0; index < decoyCount; index += 1) {
     const decoyValue = needle.decoys[index % needle.decoys.length] as string;
+    const shifted = recordLabel.replace(/\d/g, (digit) =>
+      String((Number(digit) + index + 1) % 10)
+    );
     records.push({
       id: `decoy-${index}-${Math.floor(random() * 9999)}`,
-      title:
-        index % 2 === 0
-          ? recordLabel.replace(/\d/g, (digit) => String((Number(digit) + index + 1) % 10))
+      // Digit-shifting only produces a near-duplicate when the label *has*
+      // digits. On an alias like "Horizon medical" it is a no-op, and every
+      // even-indexed decoy silently inherits the needle's exact title — making
+      // roughly half the record set indistinguishable by name, on some aliases
+      // and not others. That is uncontrolled difficulty variance, which is the
+      // thing the discrimination work exists to remove; ambiguity should come
+      // from the a11y-conflict lever, where it is deliberate and measurable.
+      title: shifted === recordLabel
+        ? `${choose(random, departments)} ${recordLabel}`
+        : index % 2 === 0
+          ? shifted
           : `${choose(random, departments)} ${recordLabel}`,
       subtitle: perturbProof(needle.proof, random),
       meta:

@@ -42,7 +42,8 @@ export const LEVERS = [
   "late-evidence",
   "shadow-boundary",
   "stale-targets",
-  "near-duplicates"
+  "near-duplicates",
+  "ambiguous-commit"
 ] as const;
 
 export type Lever = (typeof LEVERS)[number];

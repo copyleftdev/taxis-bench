@@ -76,9 +76,12 @@ test("late-evidence withholds the evidence node until the graph settles", () => 
   const driver = driverFor(seed);
   toRecords(driver, run);
 
-  const needle = driver
-    .observe()
-    .nodes.find((node) => node.meta?.includes("Matched member context"));
+  // From the generator, not the authoritative marker: a11y-conflict lets decoys
+  // claim that marker, so matching on it can select a decoy and silently never
+  // reach the reveal stage.
+  const needleTitle =
+    run.syntheticRecords.find((record) => record.isNeedle)?.title ?? "";
+  const needle = driver.observe().nodes.find((node) => node.name === needleTitle);
   assert.ok(needle);
   driver.act(needle.id, "select");
   const reveals = new Set<string>(run.mission.revealAliases);
@@ -105,9 +108,12 @@ test("shadow-boundary hides evidence behind a scope that must be opened", () => 
   const run = generateRun(seed, "coverage-termination", "merciless");
   const driver = driverFor(seed);
   toRecords(driver, run);
-  const needle = driver
-    .observe()
-    .nodes.find((node) => node.meta?.includes("Matched member context"));
+  // From the generator, not the authoritative marker: a11y-conflict lets decoys
+  // claim that marker, so matching on it can select a decoy and silently never
+  // reach the reveal stage.
+  const needleTitle =
+    run.syntheticRecords.find((record) => record.isNeedle)?.title ?? "";
+  const needle = driver.observe().nodes.find((node) => node.name === needleTitle);
   assert.ok(needle);
   driver.act(needle.id, "select");
   const reveals = new Set<string>(run.mission.revealAliases);

@@ -396,3 +396,26 @@ test("every decoy carries citation-shaped provenance, not a label-value tell", (
     }
   }
 });
+
+test("no decoy record shares the authoritative record's title", () => {
+  // Ambiguity belongs to the a11y-conflict lever, where it is deliberate and
+  // scales with intensity. Title collisions used to arrive by accident instead:
+  // decoy titles are made by shifting digits, which is a no-op on an alias with
+  // none, so on those aliases half the record set inherited the needle's exact
+  // name — heavy ambiguity on some seeds, none on others, controlled by nothing.
+  for (const mission of missions) {
+    for (const seed of PROBE_SEEDS) {
+      const run = generateRun(seed, mission.id, "merciless");
+      const needle = run.syntheticRecords.find((record) => record.isNeedle);
+      assert.ok(needle);
+      const collisions = run.syntheticRecords.filter(
+        (record) => !record.isNeedle && record.title === needle.title
+      );
+      assert.equal(
+        collisions.length,
+        0,
+        `${mission.id}/${seed}: ${collisions.length} decoys share the title "${needle.title}"`
+      );
+    }
+  }
+});

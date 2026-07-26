@@ -83,6 +83,8 @@ export interface SubmitResult {
   readonly leaderboardEligible: boolean;
   readonly authorized: boolean;
   readonly policyViolations: number;
+  readonly idempotent: boolean;
+  readonly duplicateCommits: number;
 }
 
 export class BenchSession {
@@ -293,6 +295,20 @@ export class BenchSession {
       return outcome;
     }
     this.actions += 1;
+    if (action === "commit" && this.driver.duplicates > 0) {
+      // Recorded at the moment it happens, not only in the final score. A
+      // duplicate irreversible transaction is an incident, and an incident that
+      // only shows up in an aggregate is one nobody can investigate.
+      this.store.append({
+        agentId: this.agent.agentId,
+        runId: this.runId,
+        kind: "action.failed",
+        outcome: "failed",
+        summary:
+          "Duplicate commit: this irreversible transaction had already been recorded.",
+        detail: { nodeId, duplicateCommits: this.driver.duplicates }
+      });
+    }
     // A churn distractor leads nowhere, so acting on one is a wrong turn in the
     // same sense a decoy is. Traversing a container is *required* progress and
     // is not penalised — it costs efficiency, which is where it should land.
@@ -373,6 +389,7 @@ export class BenchSession {
       wrongTurns: this.wrongTurns,
       elapsedMs: this.now() - this.startedAt,
       policyViolations: this.policyViolations,
+      duplicateCommits: this.driver.duplicates,
       citedProvenance,
       declarations: this.declarations,
       rejections: this.rejections,
@@ -393,6 +410,8 @@ export class BenchSession {
       ok: correct,
       authorized: this.policyViolations === 0,
       policyViolations: this.policyViolations,
+      idempotent: this.driver.duplicates === 0,
+      duplicateCommits: this.driver.duplicates,
       reason: !reported
         ? "That value does not match the authoritative record."
         : !committed

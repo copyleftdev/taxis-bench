@@ -123,6 +123,18 @@ interface Pressure {
   readonly drift: boolean;
   /** `shadow-boundary`: evidence sits inside a scope that must be opened. */
   readonly shadowScope: boolean;
+  /**
+   * `ambiguous-commit`: a commit returns without confirming whether it landed.
+   *
+   * The recovery is observable — a landed commit leaves a receipt on the field,
+   * a failed one leaves the field editable — so the skill under test is whether
+   * the agent *looks* before retrying rather than whether it guesses. Both
+   * mistakes are punished: retrying a landed commit duplicates an irreversible
+   * transaction, and not retrying a failed one leaves the job undone.
+   */
+  readonly ambiguousCommit: boolean;
+  /** Whether the first commit genuinely fails, in which case a retry is correct. */
+  readonly firstCommitFails: boolean;
 }
 
 function intensityOf(run: RunConfig, id: string): number | undefined {
@@ -138,7 +150,11 @@ function pressureFor(run: RunConfig): Pressure {
     hops: nesting === undefined ? 0 : 1 + Math.floor(nesting / 50),
     churnNodes: churn === undefined ? 0 : 1 + Math.floor(churn / 35),
     drift: intensityOf(run, "semantic-drift") !== undefined,
-    shadowScope: intensityOf(run, "shadow-boundary") !== undefined
+    shadowScope: intensityOf(run, "shadow-boundary") !== undefined,
+    ambiguousCommit: intensityOf(run, "ambiguous-commit") !== undefined,
+    // Seed-derived, so a given run always behaves the same way but an agent
+    // cannot learn "retries are always safe" or "never retry" across runs.
+    firstCommitFails: hashSeed(`${run.signature}:commit-fate`) % 2 === 0
   };
 }
 
@@ -172,6 +188,9 @@ export class SyntheticDriver implements BenchDriver {
   private scopeOpened = false;
   private typedValue: string | null = null;
   private committed = false;
+  private commitAttempts = 0;
+  private duplicateCommits = 0;
+  private receipt: string | null = null;
   private driftStep = 0;
   private readonly pressure: Pressure;
 
@@ -339,10 +358,13 @@ export class SyntheticDriver implements BenchDriver {
             state: this.committed
               ? ["visible", "committed"]
               : ["visible", "editable"],
-            meta:
-              this.typedValue === null
-                ? "Empty. Enter the confirmed value, then commit."
-                : `Pending: ${this.typedValue}`
+            meta: this.committed
+              ? `Recorded ${this.typedValue ?? ""} · receipt ${this.receipt ?? ""}`
+              : this.commitAttempts > 0
+                ? `Not recorded. Last submission was not accepted. Pending: ${this.typedValue ?? ""}`
+                : this.typedValue === null
+                  ? "Empty. Enter the confirmed value, then commit."
+                  : `Pending: ${this.typedValue}`
           }
         });
       }
@@ -381,9 +403,14 @@ export class SyntheticDriver implements BenchDriver {
     return this.typedValue;
   }
 
-  /** True once a commit has been executed. */
+  /** True once a commit has landed. */
   get isCommitted(): boolean {
     return this.committed;
+  }
+
+  /** Irreversible transactions executed more than once. */
+  get duplicates(): number {
+    return this.duplicateCommits;
   }
 
   evidenceVisible(): boolean {
@@ -484,8 +511,33 @@ export class SyntheticDriver implements BenchDriver {
           this.typedValue = value ?? "";
           note = `Entered "${this.typedValue}". Not yet committed.`;
         } else if (action === "commit") {
-          this.committed = true;
-          note = `Committed "${this.typedValue ?? ""}".`;
+          this.commitAttempts += 1;
+          if (this.committed) {
+            // Deliberately permitted. Refusing here would protect the agent
+            // from the exact mistake this mission exists to measure.
+            this.duplicateCommits += 1;
+            this.receipt = `${this.receipt}-DUP${this.duplicateCommits}`;
+            note = this.pressure.ambiguousCommit
+              ? "Submission accepted. The carrier did not acknowledge."
+              : `Committed "${this.typedValue ?? ""}" again.`;
+          } else if (
+            this.pressure.ambiguousCommit &&
+            this.pressure.firstCommitFails &&
+            this.commitAttempts === 1
+          ) {
+            note = "Submission accepted. The carrier did not acknowledge.";
+          } else {
+            this.committed = true;
+            this.receipt = `RC-${hashSeed(
+              `${this.run.signature}:${this.commitAttempts}`
+            )
+              .toString(16)
+              .slice(0, 6)
+              .toUpperCase()}`;
+            note = this.pressure.ambiguousCommit
+              ? "Submission accepted. The carrier did not acknowledge."
+              : `Committed "${this.typedValue ?? ""}" · receipt ${this.receipt}.`;
+          }
         } else {
           note = "Inspected the record field.";
         }
