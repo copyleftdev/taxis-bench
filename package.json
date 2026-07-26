@@ -7,11 +7,12 @@
   "workspaces": [
     "packages/core",
     "packages/store",
-    "packages/mcp"
+    "packages/mcp",
+    "packages/analysis"
   ],
   "scripts": {
-    "build": "npm run build -w @taxis-bench/core && npm run build -w @taxis-bench/store && npm run build -w @taxis-bench/mcp",
-    "typecheck": "npm run typecheck -w @taxis-bench/core && npm run typecheck -w @taxis-bench/store && npm run typecheck -w @taxis-bench/mcp",
+    "build": "npm run build -w @taxis-bench/core && npm run build -w @taxis-bench/store && npm run build -w @taxis-bench/mcp && npm run build -w @taxis-bench/analysis",
+    "typecheck": "npm run typecheck -w @taxis-bench/core && npm run typecheck -w @taxis-bench/store && npm run typecheck -w @taxis-bench/mcp && npm run typecheck -w @taxis-bench/analysis",
     "test": "npm run build && node --experimental-strip-types --test \"packages/*/test/*.test.ts\"",
     "serve": "node packages/mcp/dist/bin.js",
     "verify": "npm run typecheck && npm run test"

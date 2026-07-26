@@ -1,0 +1,22 @@
+{
+  "name": "@taxis-bench/analysis",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Scripted agent populations and item response theory over Taxis Bench traces.",
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit"
+  },
+  "dependencies": {
+    "@taxis-bench/core": "*",
+    "@taxis-bench/mcp": "*",
+    "@taxis-bench/store": "*"
+  },
+  "devDependencies": {
+    "@types/node": "^22.20.1"
+  },
+  "engines": { "node": ">=22" }
+}

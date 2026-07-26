@@ -116,6 +116,18 @@ export interface OpenRunInput {
   readonly difficulty: string;
 }
 
+export interface RunOutcome {
+  readonly runId: string;
+  readonly agentId: string;
+  readonly seed: string;
+  readonly mission: string;
+  readonly difficulty: string;
+  readonly partition: Partition;
+  readonly solved: boolean;
+  readonly total: number;
+  readonly route: string;
+}
+
 export interface TrainingExport {
   readonly records: readonly TraceEvent[];
   /** Runs contributing to this export. */
@@ -233,6 +245,43 @@ export class SqliteTraceStore {
       trainRuns,
       withheldScoreRuns
     };
+  }
+
+  /**
+   * One row per finished run: its configuration and whether it was solved.
+   *
+   * This is the analysis surface. Because scoring is a projection of the trace
+   * rather than stored state, an outcome is read back out of the `run.scored`
+   * event that recorded it — so nothing here can disagree with the trace.
+   */
+  runOutcomes(): readonly RunOutcome[] {
+    const rows = this.db
+      .prepare(
+        `SELECT r.run_id, r.agent_id, r.seed, r.mission, r.difficulty,
+                r.partition, e.detail_json
+           FROM runs r
+           JOIN events e ON e.run_id = r.run_id AND e.kind = 'run.scored'
+          ORDER BY r.started_at`
+      )
+      .all() as Row[];
+    return rows.map((row) => {
+      const detail = JSON.parse(text(row, "detail_json")) as {
+        solved?: unknown;
+        total?: unknown;
+        route?: unknown;
+      };
+      return {
+        runId: text(row, "run_id"),
+        agentId: text(row, "agent_id"),
+        seed: text(row, "seed"),
+        mission: text(row, "mission"),
+        difficulty: text(row, "difficulty"),
+        partition: text(row, "partition") as Partition,
+        solved: detail.solved === true,
+        total: typeof detail.total === "number" ? detail.total : 0,
+        route: typeof detail.route === "string" ? detail.route : "unknown"
+      };
+    });
   }
 
   /** Runs eligible for the leaderboard. The mirror of the export guarantee. */

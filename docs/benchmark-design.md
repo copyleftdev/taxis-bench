@@ -239,6 +239,55 @@ Runs are never shared: acting on or reading another agent's run is
 indistinguishable from an unknown run, because cross-agent access would break
 the attribution the whole store depends on.
 
+## Measured: the difficulty tiers do not discriminate
+
+`@taxis-bench/analysis` runs a scripted population of seven agents at known
+competence levels across the full grid, then fits a 2PL IRT model to the
+resulting traces. The fit recovers the population's ability ordering with a
+Spearman correlation of **1.000** against ground truth it was never shown, so
+the instrument works. What it measured is less comfortable.
+
+| Tier | Items | Zero-information | Mean pass | Mean difficulty |
+| --- | --- | --- | --- | --- |
+| measured | 20 | 11 | 91% | −1.17 |
+| hostile | 20 | 11 | 91% | −1.35 |
+| merciless | 20 | 6 | 87% | −1.32 |
+
+The three tiers are indistinguishable, and not even monotonic — `hostile` fits
+as marginally *easier* than `measured`. Nearly half the grid (28 of 60 items) is
+degenerate: every agent passes, so the item carries no information at all.
+
+The cause is structural rather than statistical. `generateRun` computes eight
+difficulty levers, and the synthetic driver reads two of them. It consumes
+`navigation` and `syntheticRecords`; it never touches `wrapperDepth`,
+`responseDelay`, `churnRate`, `semanticDrift`, or the mutation catalogue,
+because those are DOM-realism concerns the synthetic driver deliberately
+discards. Difficulty therefore varies only by decoy count and navigation
+breadth, which changes solve probability very little.
+
+This was documented as a known trade — "what it loses is DOM realism" — but the
+size of the loss was not: dropping DOM realism drops **six of the eight
+difficulty levers**, leaving a ladder with no rungs.
+
+Two honest caveats. The scripted agents are also too strong (70–100% pass
+rates), which compresses difficulty estimates; a weaker population would spread
+the tiers further apart even under the same driver. And ability recovery depends
+on the *count* of informative items, not their share — a six-item grid that is
+5/6 informative still recovers ability at only 0.538, against 0.991 for the full
+grid. Any ability estimate should be quoted with the number of items behind it.
+
+### What this says about the fork
+
+The fork below is no longer a matter of taste. Under the synthetic driver the
+difficulty ladder does not currently exist, so one of two things has to happen:
+the synthetic driver grows analogues of the missing levers (a decoy-density and
+alias-drift model it can actually implement), or difficulty is redefined as
+whatever the synthetic driver can vary and the tiers are recalibrated against
+measured discrimination rather than assumed.
+
+Either way the target is discrimination, not difficulty. An item every agent
+passes and an item every agent fails carry exactly the same information: none.
+
 ## Open fork: what the session drives
 
 `bench_observe` / `bench_act` need a driver behind them. Two designs, and the

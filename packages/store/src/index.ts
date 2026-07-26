@@ -37,5 +37,6 @@ export {
   SqliteTraceStore,
   type OpenRunInput,
   type RecallOptions,
+  type RunOutcome,
   type TrainingExport
 } from "./sqlite-store.js";

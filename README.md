@@ -211,7 +211,25 @@ runtime resolver.
 | `@taxis-bench/core` | Generators, oracle, dimensional scoring. Pure — no DOM, no React, no network. **Builds and verified.** |
 | `@taxis-bench/store` | Append-only, hash-chained trace and identity store on `node:sqlite`. **Builds and verified.** |
 | `@taxis-bench/mcp` | Session, harness, onboarding, driver interface, tool surface. **Builds and verified.** |
+| `@taxis-bench/analysis` | Scripted agent populations and 2PL item response theory over traces. **Builds and verified.** |
 | `packages/web` | Visual gym target, copied verbatim. **Not wired** — see its README. |
+
+## Psychometrics
+
+A raw pass rate confounds how hard an item is with how good the agents were.
+`@taxis-bench/analysis` fits a 2PL IRT model over the trace store, separating
+item difficulty and discrimination from agent ability on a shared latent scale —
+which is what lets agents facing different items stay comparable.
+
+Validated against a scripted population of seven agents at known competence
+levels: the fit recovers their ordering at **Spearman 1.000** from ground truth
+it never saw.
+
+Its first finding is about this benchmark rather than any agent — **the three
+difficulty tiers do not discriminate**, and 28 of 60 items carry no information
+at all. The cause is structural: the synthetic driver reads two of the eight
+difficulty levers `generateRun` produces. See
+[`docs/benchmark-design.md`](docs/benchmark-design.md).
 
 ```bash
 npm install

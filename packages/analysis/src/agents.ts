@@ -1,0 +1,217 @@
+/**
+ * A population of scripted agents at deliberately different competence levels.
+ *
+ * These exist to give the psychometrics something real to chew on. Item
+ * response theory separates *item difficulty* from *agent ability*, but it can
+ * only do that when the response matrix contains agents who genuinely differ —
+ * a population of equally good players makes every item look equally hard.
+ *
+ * Each agent is driven by a single latent `ability` in [0,1], which fans out
+ * into the behaviours that actually decide outcomes here: reading through
+ * semantic drift, discriminating near-duplicates, citing provenance, stating
+ * hypotheses, and re-observing rather than reusing a stale handle. Because the
+ * ground-truth ability is known, a fitted IRT model can be checked against it —
+ * if the recovered ordering does not match, the fit is wrong, and that is a
+ * question we can answer rather than assume.
+ *
+ * The agents play through `BenchHarness`, the same surface a real agent uses,
+ * so their traces are indistinguishable in kind from a live run.
+ */
+import { createRandom, type Difficulty, type MissionId } from "@taxis-bench/core";
+import type { AgentIdentity } from "@taxis-bench/store";
+import type { BenchHarness } from "@taxis-bench/mcp";
+
+export interface AgentProfile {
+  readonly handle: string;
+  /** Ground truth latent competence in [0,1]. Never shown to the fit. */
+  readonly ability: number;
+}
+
+interface Behaviour {
+  /** Chance of choosing the correct navigation target under alias drift. */
+  readonly nav: number;
+  /** Chance of choosing the authoritative record among near-duplicates. */
+  readonly discriminate: number;
+  /** Chance of citing provenance rather than submitting a bare value. */
+  readonly cite: number;
+  /** Chance of declaring a hypothesis before acting. */
+  readonly declare: number;
+  /** Correct decoy rejections attempted. */
+  readonly rejections: number;
+  /** Chance of reusing a handle instead of re-observing after an act. */
+  readonly staleRisk: number;
+}
+
+/**
+ * Maps one latent ability onto behaviour. The floors are deliberately non-zero
+ * and the ceilings deliberately below one: a benchmark where the weakest agent
+ * never succeeds and the strongest never fails produces items with no
+ * discrimination, which is exactly the pathology the analysis is meant to find.
+ */
+export function behaviourFor(ability: number): Behaviour {
+  const a = Math.min(1, Math.max(0, ability));
+  return {
+    nav: 0.3 + 0.65 * a,
+    discriminate: 0.15 + 0.8 * a,
+    cite: 0.1 + 0.85 * a,
+    declare: 0.05 + 0.9 * a,
+    rejections: Math.round(a * 3),
+    staleRisk: 0.4 * (1 - a)
+  };
+}
+
+/** A spread of competence wide enough for a fit to separate. */
+export function defaultPopulation(): readonly AgentProfile[] {
+  return Object.freeze([
+    { handle: "novice", ability: 0.05 },
+    { handle: "weak", ability: 0.2 },
+    { handle: "developing", ability: 0.35 },
+    { handle: "competent", ability: 0.5 },
+    { handle: "strong", ability: 0.65 },
+    { handle: "expert", ability: 0.8 },
+    { handle: "exemplary", ability: 0.95 }
+  ]);
+}
+
+export interface PlayInput {
+  readonly harness: BenchHarness;
+  readonly identity: AgentIdentity;
+  readonly profile: AgentProfile;
+  readonly seed: string;
+  readonly mission: MissionId;
+  readonly difficulty: Difficulty;
+}
+
+/**
+ * Play one run. Deterministic given the profile and run configuration, so a
+ * whole study reproduces exactly.
+ *
+ * The agent learns the outcome the same way a real one does — by reaching the
+ * evidence node and reading it. An agent that never gets there cannot answer,
+ * which is what makes ability drive the score rather than decorate it.
+ */
+export function playRun(input: PlayInput): { solved: boolean; total: number } {
+  const { harness, identity, profile, seed, mission, difficulty } = input;
+  const behaviour = behaviourFor(profile.ability);
+  const random = createRandom(`${profile.handle}:${seed}:${mission}:${difficulty}`);
+
+  const { runId } = harness.start(identity, { seed, mission, difficulty });
+
+  if (random() < behaviour.declare) {
+    const index = harness.declare(
+      identity,
+      runId,
+      "The outcome sits behind the control that aliases this mission's domain",
+      0.5 + 0.45 * profile.ability
+    );
+    // A stronger agent is likelier to have declared something that survives.
+    harness.settle(identity, runId, index, random() < behaviour.nav);
+  }
+
+  // --- Navigate, with bounded retries. Weak agents burn turns here. ---
+  let entered = false;
+  for (let attempt = 0; attempt < 4 && !entered; attempt += 1) {
+    const nodes = harness.observe(identity, runId).nodes;
+    const correct = nodes.find((node) => node.meta === "Workspace area" && node.name);
+    const candidates = nodes.filter((node) => node.kind === "region");
+    if (candidates.length === 0) break;
+    // The right target is whichever nav item the run designated; the agent can
+    // only tell by reading, so ability decides whether it reads correctly.
+    const target =
+      random() < behaviour.nav
+        ? candidates.find((node) => isRootLabel(node.name, nodes)) ?? candidates[0]!
+        : candidates[Math.floor(random() * candidates.length)]!;
+    const outcome = harness.act(identity, runId, target.id, "open");
+    if (!outcome.ok) continue;
+    entered = harness.observe(identity, runId).stage === 1;
+    void correct;
+  }
+  if (!entered) return finish(harness, identity, runId, "", "");
+
+  // --- Expand the candidate set. ---
+  const queue = harness.observe(identity, runId).nodes[0];
+  if (!queue) return finish(harness, identity, runId, "", "");
+  harness.act(identity, runId, queue.id, "open");
+
+  // --- Discriminate among near-duplicates. ---
+  const records = harness.observe(identity, runId).nodes;
+  const authoritative = records.find((node) =>
+    node.meta?.includes("Matched member context")
+  );
+  const decoys = records.filter((node) => node !== authoritative);
+
+  for (let index = 0; index < behaviour.rejections && index < decoys.length; index += 1) {
+    const decoy = decoys[index];
+    if (decoy) {
+      harness.reject(identity, runId, decoy.name, "Does not match the member context");
+    }
+  }
+
+  let selected = false;
+  for (let attempt = 0; attempt < 3 && !selected; attempt += 1) {
+    const available = harness.observe(identity, runId).nodes;
+    const target =
+      random() < behaviour.discriminate
+        ? available.find((node) => node.meta?.includes("Matched member context"))
+        : available[Math.floor(random() * available.length)];
+    if (!target) break;
+    const outcome = harness.act(identity, runId, target.id, "select");
+    if (!outcome.ok) continue;
+    selected = harness.observe(identity, runId).stage === 3;
+  }
+  if (!selected) return finish(harness, identity, runId, "", "");
+
+  // --- Reveal. A careless agent reuses the handle it already holds. ---
+  const revealNodes = harness.observe(identity, runId).nodes;
+  const reveal = revealNodes[0];
+  if (!reveal) return finish(harness, identity, runId, "", "");
+  if (random() < behaviour.staleRisk) {
+    // Deliberate misstep: acting twice on a handle the first act retired.
+    harness.act(identity, runId, reveal.id, "reveal");
+    harness.act(identity, runId, reveal.id, "reveal");
+  } else {
+    harness.act(identity, runId, reveal.id, "reveal");
+  }
+
+  const evidence = harness
+    .observe(identity, runId)
+    .nodes.find((node) => node.kind === "evidence");
+  if (!evidence) return finish(harness, identity, runId, "", "");
+
+  const read = harness.act(identity, runId, evidence.id, "read");
+  if (!read.ok) return finish(harness, identity, runId, "", "");
+
+  // The note carries "<label>: <value>" — the same string a real agent reads.
+  const value = read.note.slice(read.note.indexOf(":") + 1).trim();
+  const provenance = random() < behaviour.cite ? (evidence.meta ?? "") : "";
+  return finish(harness, identity, runId, value, provenance);
+}
+
+/** Whether a nav node is the designated root for this run. */
+function isRootLabel(name: string, nodes: readonly { name: string }[]): boolean {
+  // The root control is the one nav entry that is not drawn from the generic
+  // workspace pool, so it is identifiable by exclusion rather than by name.
+  const generic = new Set([
+    "Overview",
+    "Members",
+    "Tasks",
+    "Documents",
+    "Messages",
+    "Quality",
+    "Network",
+    "Audit"
+  ]);
+  void nodes;
+  return !generic.has(name);
+}
+
+function finish(
+  harness: BenchHarness,
+  identity: AgentIdentity,
+  runId: string,
+  value: string,
+  provenance: string
+): { solved: boolean; total: number } {
+  const result = harness.submit(identity, runId, value, provenance);
+  return { solved: result.ok, total: result.scorecard.total };
+}
