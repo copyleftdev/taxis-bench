@@ -110,6 +110,26 @@ export const DEFAULT_EVAL_SEEDS = Array.from(
   (_, index) => `eval-${index}`
 );
 
+/** Seeds the search optimises against. */
+export const DEFAULT_SELECTION_SEEDS = DEFAULT_EVAL_SEEDS;
+
+/**
+ * Seeds held back from the search, used only to report the result.
+ *
+ * A search returns the maximum over many evaluations, and the maximum of many
+ * noisy draws is optimistic even when nothing real was found. Judging that
+ * maximum on the seeds it was selected against is the winner's curse, and it is
+ * not a small effect here: measured, a gain of 0.093 on selection seeds became
+ * 0.049 on held-out ones — from above the significance bar to below it.
+ *
+ * So the headline number is always the held-out one, and the two are reported
+ * side by side so the shrinkage is visible rather than implied.
+ */
+export const DEFAULT_HOLDOUT_SEEDS = Array.from(
+  { length: 12 },
+  (_, index) => `holdout-${index}`
+);
+
 /**
  * Standard deviation of a 12-seed discrimination estimate, by population size.
  *
@@ -258,6 +278,12 @@ export interface EvolveOptions extends EvaluateOptions {
   readonly elite?: number;
   readonly rngSeed?: string;
   /**
+   * Seeds reserved for validating the winner. Must be disjoint from the search
+   * seeds — overlapping sets make the validation meaningless, so that is an
+   * error rather than a silent weakening.
+   */
+  readonly holdoutSeeds?: readonly string[];
+  /**
    * Measurement noise to judge significance against. Defaults to the value
    * measured for the population's size, so a wider ladder automatically tightens
    * the bar rather than flattering the result.
@@ -268,14 +294,30 @@ export interface EvolveOptions extends EvaluateOptions {
 export interface EvolveResult {
   readonly best: readonly EvaluatedGenome[];
   readonly baseline: readonly { tier: Difficulty; evaluated: EvaluatedGenome }[];
-  /** Best evolved discrimination minus the best shipped tier's. */
+  /**
+   * The honest gain: best evolved minus best shipped tier, both re-measured on
+   * seeds the search never saw. This is the number to quote.
+   */
   readonly gainOverBestTier: number;
   /**
-   * True only when the gain exceeds two standard deviations of the measurement.
-   * A search will always report *some* improvement; this says whether to
-   * believe it.
+   * The same comparison on the seeds the winner was selected against. Always
+   * the more flattering of the two, and reported only so the difference can be
+   * seen.
+   */
+  readonly selectionGain: number;
+  /** How much the gain shrank under held-out measurement. */
+  readonly shrinkage: number;
+  /**
+   * True only when the *held-out* gain exceeds two standard deviations. A
+   * search will always report some improvement; this says whether to believe it
+   * after the selection optimism is removed.
    */
   readonly significant: boolean;
+  readonly heldOut: {
+    readonly bestTier: number;
+    readonly evolved: number;
+    readonly seeds: number;
+  };
   /** The noise floor the significance verdict was judged against. */
   readonly noiseSd: number;
   /** Largest discrimination this population could award any config. */
@@ -297,9 +339,20 @@ export function evolveConfigs(options: EvolveOptions = {}): EvolveResult {
   const noiseSd = options.noiseSd ?? noiseSdFor(population.length);
   const ceiling = discriminationCeiling(population);
 
+  const selectionSeeds = options.seeds ?? DEFAULT_SELECTION_SEEDS;
+  const holdoutSeeds = options.holdoutSeeds ?? DEFAULT_HOLDOUT_SEEDS;
+  const overlap = selectionSeeds.filter((seed) => holdoutSeeds.includes(seed));
+  if (overlap.length > 0) {
+    throw new RangeError(
+      `Selection and holdout seeds overlap on ${overlap.length} seed(s); ` +
+        "validating a winner on seeds it was selected against measures nothing."
+    );
+  }
+  const searchOptions: EvaluateOptions = { ...options, seeds: selectionSeeds };
+
   const baseline = (["measured", "hostile", "merciless"] as const).map((tier) => ({
     tier,
-    evaluated: evaluateGenome(tierGenome(tier), options)
+    evaluated: evaluateGenome(tierGenome(tier), searchOptions)
   }));
   let evaluations = baseline.length;
 
@@ -321,7 +374,7 @@ export function evolveConfigs(options: EvolveOptions = {}): EvolveResult {
     for (let child = 0; child < children; child += 1) {
       const parent = parents[child % parents.length];
       if (!parent) continue;
-      offspring.push(evaluateGenome(mutate(parent.genome, random), options));
+      offspring.push(evaluateGenome(mutate(parent.genome, random), searchOptions));
       evaluations += 1;
     }
     pool = [...parents, ...offspring].sort(
@@ -346,15 +399,36 @@ export function evolveConfigs(options: EvolveOptions = {}): EvolveResult {
     return true;
   });
 
-  const bestTier = Math.max(...baseline.map((entry) => entry.evaluated.discrimination));
-  const bestEvolved = distinct[0]?.discrimination ?? 0;
-  const gainOverBestTier = bestEvolved - bestTier;
+  const bestTierEntry = baseline.reduce((left, right) =>
+    left.evaluated.discrimination >= right.evaluated.discrimination ? left : right
+  );
+  const selectionGain =
+    (distinct[0]?.discrimination ?? 0) - bestTierEntry.evaluated.discrimination;
+
+  // Re-measure both ends of the comparison on seeds the search never saw.
+  const holdoutOptions: EvaluateOptions = { ...options, seeds: holdoutSeeds };
+  const tierHeldOut = evaluateGenome(tierGenome(bestTierEntry.tier), holdoutOptions);
+  const winner = distinct[0];
+  const evolvedHeldOut = winner
+    ? evaluateGenome(winner.genome, holdoutOptions)
+    : tierHeldOut;
+  evaluations += 2;
+
+  const gainOverBestTier =
+    evolvedHeldOut.discrimination - tierHeldOut.discrimination;
 
   return {
     best: distinct.slice(0, elite),
     baseline,
     gainOverBestTier,
+    selectionGain,
+    shrinkage: selectionGain - gainOverBestTier,
     significant: gainOverBestTier > 2 * noiseSd,
+    heldOut: {
+      bestTier: tierHeldOut.discrimination,
+      evolved: evolvedHeldOut.discrimination,
+      seeds: holdoutSeeds.length
+    },
     noiseSd,
     ceiling,
     history,

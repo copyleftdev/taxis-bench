@@ -296,6 +296,11 @@ Validated against a scripted population of seven agents at known competence
 levels: the fit recovers their ordering at **Spearman 1.000** from ground truth
 it never saw.
 
+Config search reports its gain on **held-out seeds**, never the seeds it
+optimised against — the winner's curse is large here, turning a 0.093 gain into
+0.049. On that honest measurement the search has **not** been shown to beat the
+shipped `merciless` tier.
+
 Its first finding was about this benchmark rather than any agent: the three
 difficulty tiers did not discriminate at all, and 28 of 60 items carried no
 information. Three causes — the driver consumed two of eight difficulty levers,

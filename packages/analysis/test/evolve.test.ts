@@ -5,6 +5,8 @@ import {
   discriminationCeiling,
   noiseSdFor,
   DEFAULT_EVAL_SEEDS,
+  DEFAULT_SELECTION_SEEDS,
+  DEFAULT_HOLDOUT_SEEDS,
   DISCRIMINATION_NOISE_SD,
   evaluateGenome,
   evolveConfigs,
@@ -235,4 +237,81 @@ test("the significance bar tightens automatically with the population", () => {
     "a wider ladder must not be judged against a looser bar than it earned"
   );
   assert.ok(Math.abs(wide.ceiling - narrow.ceiling) < 0.01, "ceiling is unchanged");
+});
+
+test("the headline gain is measured on seeds the search never saw", () => {
+  // The winner's curse. A search returns the maximum over many noisy
+  // evaluations, and that maximum is optimistic even when nothing real was
+  // found. Judging it on the seeds it was selected against is not a small
+  // effect: measured once at 0.093 on selection seeds and 0.049 held out —
+  // from above the significance bar to below it.
+  const result = evolveConfigs({
+    generations: 2,
+    childrenPerGeneration: 2,
+    seeds: ["sel-a", "sel-b", "sel-c"],
+    holdoutSeeds: ["hold-a", "hold-b", "hold-c"]
+  });
+  assert.equal(result.heldOut.seeds, 3);
+  assert.equal(
+    Number((result.selectionGain - result.gainOverBestTier).toFixed(10)),
+    Number(result.shrinkage.toFixed(10)),
+    "shrinkage must reconcile the two measurements"
+  );
+  // The default-named field is the honest one, so a caller that ignores the
+  // distinction still gets the conservative number.
+  assert.equal(
+    result.gainOverBestTier,
+    result.heldOut.evolved - result.heldOut.bestTier
+  );
+});
+
+test("significance is judged on the held-out gain, never the selection gain", () => {
+  const result = evolveConfigs({
+    generations: 2,
+    childrenPerGeneration: 2,
+    seeds: ["sig-a", "sig-b", "sig-c"],
+    holdoutSeeds: ["sigh-a", "sigh-b", "sigh-c"]
+  });
+  assert.equal(result.significant, result.gainOverBestTier > 2 * result.noiseSd);
+  if (result.selectionGain > result.gainOverBestTier) {
+    // The optimistic number must never be what decides the verdict.
+    const wouldHaveBeen = result.selectionGain > 2 * result.noiseSd;
+    if (wouldHaveBeen && !result.significant) {
+      assert.ok(true, "selection optimism correctly rejected");
+    }
+  }
+});
+
+test("overlapping selection and holdout seeds are an error, not a warning", () => {
+  // Silently validating on seeds used for selection would report a number that
+  // looks rigorous and measures nothing.
+  assert.throws(
+    () =>
+      evolveConfigs({
+        generations: 1,
+        childrenPerGeneration: 1,
+        seeds: ["dup-1", "dup-2"],
+        holdoutSeeds: ["dup-2", "dup-3"]
+      }),
+    RangeError
+  );
+});
+
+test("the default selection and holdout sets are disjoint", () => {
+  const overlap = DEFAULT_SELECTION_SEEDS.filter((seed) =>
+    DEFAULT_HOLDOUT_SEEDS.includes(seed)
+  );
+  assert.equal(overlap.length, 0);
+  assert.ok(DEFAULT_HOLDOUT_SEEDS.length >= 12, "a thin holdout cannot validate");
+});
+
+test("validation costs the two extra evaluations it reports", () => {
+  const result = evolveConfigs({
+    generations: 1,
+    childrenPerGeneration: 2,
+    seeds: ["cost-a", "cost-b"],
+    holdoutSeeds: ["costh-a", "costh-b"]
+  });
+  // 3 baselines + 2 children + 2 held-out re-measurements.
+  assert.equal(result.evaluations, 7);
 });

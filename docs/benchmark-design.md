@@ -539,18 +539,30 @@ property of splitting a uniform distribution, not of its sample size. Widening
 the ladder buys precision, not headroom, and the noise floor falls by roughly a
 factor of three.
 
-That factor is decisive. At fourteen agents the significance bar tightens from
-0.134 to 0.058, and the search result flips:
+That factor is decisive for *precision*. At fourteen agents the significance bar
+tightens from 0.134 to 0.058, and the search's apparent gain rose above it.
 
-| Config | Discrimination | Pass rate |
+**That result was subsequently withdrawn.** It was measured on the same seeds the
+search optimised against, which is the winner's curse: a search returns the
+maximum over many noisy evaluations, and that maximum is optimistic even when
+nothing real was found. Re-measured on held-out seeds:
+
+| | Selection seeds | Held-out seeds |
 | --- | --- | --- |
-| `measured` tier | 0.111 | 58% |
-| `hostile` tier | 0.315 | 42% |
-| `merciless` tier | 0.382 | 36% |
-| Best evolved | **0.467** | 41% |
+| Best shipped tier | 0.557 | 0.547 |
+| Best evolved | 0.650 | 0.596 |
+| **Gain** | 0.093 — "significant" | **0.049 — not significant** |
 
-Gain 0.084 against a 0.058 bar: **significant**. Evolution does beat the shipped
-tier; the earlier negative result was a measurement limit, not a frontier.
+The gain roughly halves. `evolveConfigs` now re-measures both ends of the
+comparison on seeds the search never saw, reports the held-out gain under the
+default name, reports the selection gain beside it so the shrinkage is visible,
+and judges significance only on the held-out figure. Overlapping selection and
+holdout sets throw rather than silently producing a rigorous-looking number that
+measures nothing.
+
+So the standing conclusion is the conservative one: **the search has not been
+shown to beat the shipped `merciless` tier.** What widening the population
+bought was the ability to ask the question precisely, not an affirmative answer.
 
 Absolute values are lower across the board than in the seven-agent run because a
 different population rescales the statistic entirely — which is exactly why
