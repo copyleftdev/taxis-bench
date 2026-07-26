@@ -10,7 +10,7 @@
  *     npm run bench:live -- --models anthropic/claude-sonnet-5,deepseek/deepseek-v4-flash
  */
 import { runEpisode, type EpisodeResult, type EpisodeSpec } from "./runner.js";
-import { planSeeds, type PartitionFilter } from "./seeds.js";
+import { planIncompleteDesign, planSeeds, type PartitionFilter } from "./seeds.js";
 
 process.removeAllListeners("warning");
 process.on("warning", (warning) => {
@@ -51,42 +51,71 @@ const storePath = flag("store", "./live-runs.db") as string;
 const scorePercent = Number(flag("scorePercent", "20"));
 const partitionFilter = (flag("partition", "any") ?? "any") as PartitionFilter;
 
-const plan = planSeeds({
-  count: episodes,
-  partitionKey,
-  scorePercent,
-  filter: partitionFilter
-});
+const design = flag("design", "crossed");
+const anchors = Number(flag("anchors", "4"));
+const rotating = Number(flag("rotating", "8"));
 
-const specs: EpisodeSpec[] = plan.seeds.map((seed, index) => ({
+const toSpec = (seed: string, index: number): EpisodeSpec => ({
   seed,
   mission,
   difficulty,
   // Alternate so both the read-only gate and the transactional path are
   // exercised rather than only whichever happens to be first.
   mode: index % 2 === 0 ? "retrieve" : "record"
-}));
+});
 
-const planned = models.length * specs.length;
-const eligible = models.length * plan.scoreSeeds;
+/** Per-model item assignment. A crossed design gives everyone the same list. */
+const byModel = new Map<string, EpisodeSpec[]>();
+let itemPool = 0;
+let anchorCount = 0;
+
+if (design === "incomplete") {
+  const plan = planIncompleteDesign({
+    models,
+    anchors,
+    rotating,
+    partitionKey,
+    scorePercent,
+    filter: partitionFilter === "any" ? "score" : partitionFilter
+  });
+  itemPool = plan.itemPool.length;
+  anchorCount = plan.anchors.length;
+  for (const model of models) {
+    byModel.set(model, (plan.assignment.get(model) ?? []).map(toSpec));
+  }
+} else {
+  const plan = planSeeds({
+    count: episodes,
+    partitionKey,
+    scorePercent,
+    filter: partitionFilter
+  });
+  itemPool = plan.seeds.length;
+  const specs = plan.seeds.map(toSpec);
+  for (const model of models) byModel.set(model, specs);
+}
+
+const planned = [...byModel.values()].reduce((sum, list) => sum + list.length, 0);
+const eligible = planned;
 process.stdout.write(
-  `Live run: ${models.length} model(s) x ${specs.length} episode(s) = ${planned} billed episodes\n` +
+  `Live run: ${models.length} model(s), ${planned} billed episodes\n` +
     `Up to ${maxTurns} model turns each. Mission ${mission} at ${difficulty}.\n` +
-    `Partition filter: ${partitionFilter} (${plan.scoreSeeds} score / ${plan.trainSeeds} train seeds)\n` +
+    `Design: ${design}` +
+    (design === "incomplete"
+      ? ` (${itemPool} items, ${anchorCount} anchors seen by all, ${planned / models.length} items per model)`
+      : ` (${itemPool} items, every model sees all of them)`) +
+    `\n` +
     `Traces: ${storePath}\n` +
     // Stated before anything is spent. The first sweep discovered afterwards
     // that 36 of 48 episodes could never reach a leaderboard.
     `Leaderboard-eligible: ${eligible} of ${planned} episodes\n` +
-    (eligible === 0
-      ? "  NOTE: no episode will be leaderboard-eligible. Pass --partition score if that was not intended.\n"
-      : "") +
     `\n`
 );
 
 const results: EpisodeResult[] = [];
 for (const model of models) {
   process.stdout.write(`${model}\n`);
-  for (const spec of specs) {
+  for (const spec of byModel.get(model) ?? []) {
     process.stdout.write(`  ${spec.seed} (${spec.mode})\n`);
     const { result, store } = await runEpisode(spec, {
       apiKey,

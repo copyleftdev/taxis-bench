@@ -10,7 +10,12 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { benchTools } from "@taxis-bench/mcp";
-import { planSeeds, redact, type EpisodeResult } from "@taxis-bench/agent";
+import {
+  planIncompleteDesign,
+  planSeeds,
+  redact,
+  type EpisodeResult
+} from "@taxis-bench/agent";
 
 test("every bench tool bridges to a valid tool-calling schema", () => {
   for (const tool of benchTools) {
@@ -146,4 +151,86 @@ test("a non-participating episode is distinguishable from a failed one", () => {
   assert.equal(played.solved, absent.solved);
   assert.notEqual(played.participated, absent.participated);
   assert.equal(absent.participated, absent.toolCalls > 0);
+});
+
+const DESIGN_MODELS = ["m-a", "m-b", "m-c", "m-d", "m-e", "m-f"];
+const DESIGN_KEY = "incomplete-design-test-key-0123456789";
+
+function design(overrides: { anchors?: number; rotating?: number } = {}) {
+  return planIncompleteDesign({
+    models: DESIGN_MODELS,
+    anchors: overrides.anchors ?? 4,
+    rotating: overrides.rotating ?? 8,
+    partitionKey: DESIGN_KEY,
+    filter: "score"
+  });
+}
+
+test("the item pool is larger than any single model's exposure", () => {
+  // The defining property. A fully crossed design makes IRT ceremony: every
+  // model faces every item, pass rate is already sufficient to rank, and the
+  // fitted ordering just reproduces it — which is exactly what the first live
+  // fit showed. A latent estimate only says something a pass rate cannot when
+  // respondents face different items.
+  const plan = design();
+  const perModel = [...plan.assignment.values()].map((items) => items.length);
+  assert.ok(
+    plan.itemPool.length > Math.max(...perModel),
+    `pool ${plan.itemPool.length} must exceed per-model exposure ${Math.max(...perModel)}`
+  );
+  assert.ok(plan.responses < DESIGN_MODELS.length * plan.itemPool.length);
+});
+
+test("anchors are attempted by every model, which is what links the scale", () => {
+  const plan = design();
+  for (const [, items] of plan.assignment) {
+    for (const anchor of plan.anchors) {
+      assert.ok(items.includes(anchor), "every model must attempt every anchor");
+    }
+  }
+  for (const anchor of plan.anchors) {
+    assert.equal(plan.exposure.get(anchor), DESIGN_MODELS.length);
+  }
+});
+
+test("rotating items are shared but not universal", () => {
+  // Overlap links adjacent models; universality would collapse the design back
+  // toward fully crossed.
+  const plan = design();
+  const rotating = plan.itemPool.filter((item) => !plan.anchors.includes(item));
+  const exposures = rotating.map((item) => plan.exposure.get(item) ?? 0);
+  assert.ok(Math.min(...exposures) >= 2, "an item only one model sees links nothing");
+  assert.ok(
+    Math.max(...exposures) < DESIGN_MODELS.length,
+    "a rotating item seen by everyone is an anchor, not rotation"
+  );
+});
+
+test("every model gets the same number of items", () => {
+  // Unequal exposure would confound ability with how much each model attempted.
+  const plan = design();
+  const counts = new Set([...plan.assignment.values()].map((items) => items.length));
+  assert.equal(counts.size, 1);
+});
+
+test("every assigned item comes from the declared pool", () => {
+  const plan = design();
+  const pool = new Set(plan.itemPool);
+  for (const [, items] of plan.assignment) {
+    for (const item of items) assert.ok(pool.has(item));
+  }
+});
+
+test("a design is deterministic and needs at least two models", () => {
+  assert.deepEqual([...design().assignment], [...design().assignment]);
+  assert.throws(
+    () =>
+      planIncompleteDesign({
+        models: ["only-one"],
+        anchors: 2,
+        rotating: 4,
+        partitionKey: DESIGN_KEY
+      }),
+    RangeError
+  );
 });
