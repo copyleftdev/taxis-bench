@@ -222,7 +222,10 @@ export class BenchSession {
       return outcome;
     }
     this.actions += 1;
-    const misstep = role === "nav-wrong" || role === "decoy";
+    // A churn distractor leads nowhere, so acting on one is a wrong turn in the
+    // same sense a decoy is. Traversing a container is *required* progress and
+    // is not penalised — it costs efficiency, which is where it should land.
+    const misstep = role === "nav-wrong" || role === "decoy" || role === "churn";
     if (misstep) this.wrongTurns += 1;
     if (role === "evidence") this.route = "dom";
     this.store.append({

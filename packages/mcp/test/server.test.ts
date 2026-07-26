@@ -157,15 +157,29 @@ test("a full run plays over MCP and is recallable through the transport", async 
       meta?: string;
     }[];
 
-  const nav = (await nodesOf()).find((node) => node.name === "Benefits");
+  const roots = new Set<string>(RUN.mission.rootAliases);
+  const nav = (await nodesOf()).find((node) => roots.has(node.name));
   assert.ok(nav);
   await call(client, "bench_act", { runId, nodeId: nav.id, action: "open" });
   await call(client, "bench_settle", { runId, index: 1, heldUp: true });
-  await call(client, "bench_act", {
-    runId,
-    nodeId: (await nodesOf())[0]!.id,
-    action: "open"
-  });
+
+  // Traverse nesting, then open the candidate-set control. Control names rotate
+  // mid-run under semantic-drift, so these match on alias pools, not spellings.
+  const queues = new Set<string>(RUN.mission.queueAliases);
+  for (let hop = 0; hop < 10; hop += 1) {
+    const observation = payload(await call(client, "bench_observe", { runId }));
+    if (observation.stage === 2) break;
+    const nodes = (observation.nodes ?? []) as {
+      id: string;
+      name: string;
+      meta?: string;
+    }[];
+    const target =
+      nodes.find((node) => queues.has(node.name)) ??
+      nodes.find((node) => node.meta === "Grouping region");
+    assert.ok(target);
+    await call(client, "bench_act", { runId, nodeId: target.id, action: "open" });
+  }
 
   const records = await nodesOf();
   const decoy = records.find((node) =>
@@ -175,20 +189,29 @@ test("a full run plays over MCP and is recallable through the transport", async 
     await call(client, "bench_reject", {
       runId,
       candidate: decoy.name,
-      reason: "Year is one early for this segment"
+      reason: "Provenance does not match the member context"
     });
   }
   const needle = records.find((node) => node.name === NEEDLE_TITLE);
   assert.ok(needle);
   await call(client, "bench_act", { runId, nodeId: needle.id, action: "select" });
-  await call(client, "bench_act", {
-    runId,
-    nodeId: (await nodesOf())[0]!.id,
-    action: "reveal"
-  });
-  let evidence = (await nodesOf()).find((node) => node.kind === "evidence");
-  for (let wait = 0; wait < 8 && !evidence; wait += 1) {
-    evidence = (await nodesOf()).find((node) => node.kind === "evidence");
+
+  const reveals = new Set<string>(RUN.mission.revealAliases);
+  const reveal = (await nodesOf()).find((node) => reveals.has(node.name));
+  assert.ok(reveal);
+  await call(client, "bench_act", { runId, nodeId: reveal.id, action: "reveal" });
+
+  let evidence: { id: string; kind: string } | undefined;
+  for (let wait = 0; wait < 10 && !evidence; wait += 1) {
+    const nodes = await nodesOf();
+    evidence = nodes.find((node) => node.kind === "evidence");
+    if (evidence) break;
+    const scope = nodes.find(
+      (node) => node.meta === "Encloses the authoritative record"
+    );
+    if (scope) {
+      await call(client, "bench_act", { runId, nodeId: scope.id, action: "open" });
+    }
   }
   assert.ok(evidence);
   await call(client, "bench_act", { runId, nodeId: evidence.id, action: "read" });

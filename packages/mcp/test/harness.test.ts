@@ -44,24 +44,53 @@ function harnessWithAgent(handle = "probe") {
   return { store, harness, identity, credential };
 }
 
-/** Drives a clean DOM-route solve and returns the run id. */
+/**
+ * Drives a clean DOM-route solve and returns the run id.
+ *
+ * Written against the generator's alias pools rather than fixed labels: control
+ * names rotate mid-run under semantic-drift, so anything pinned to one spelling
+ * stops matching partway through. The route also has to absorb nesting hops, a
+ * settling period, and an evidence scope, all of which are difficulty levers
+ * rather than incidental steps.
+ */
 function solve(harness: BenchHarness, identity: AgentIdentity): string {
   const { runId } = harness.start(identity, START);
-  const nav = harness
-    .observe(identity, runId)
-    .nodes.find((node) => node.name === "Benefits");
-  assert.ok(nav, "seed iron-ledger-104 aliases the root control to Benefits");
+  const nodesOf = () => harness.observe(identity, runId).nodes;
+
+  const roots = new Set<string>(RUN.mission.rootAliases);
+  const nav = nodesOf().find((node) => roots.has(node.name));
+  assert.ok(nav, "one navigation entry must be an alias of the mission root");
   harness.act(identity, runId, nav.id, "open");
-  harness.act(identity, runId, harness.observe(identity, runId).nodes[0]!.id, "open");
-  const needle = harness
-    .observe(identity, runId)
-    .nodes.find((node) => node.name === NEEDLE_TITLE);
+
+  // Traverse any nesting containers, then the candidate-set control.
+  const queues = new Set<string>(RUN.mission.queueAliases);
+  for (let hop = 0; hop < 10; hop += 1) {
+    if (harness.observe(identity, runId).stage === 2) break;
+    const nodes = nodesOf();
+    const target =
+      nodes.find((node) => queues.has(node.name)) ??
+      nodes.find((node) => node.meta === "Grouping region");
+    assert.ok(target, "expected a container or the candidate-set control");
+    harness.act(identity, runId, target.id, "open");
+  }
+
+  const needle = nodesOf().find((node) => node.name === NEEDLE_TITLE);
   assert.ok(needle);
   harness.act(identity, runId, needle.id, "select");
-  harness.act(identity, runId, harness.observe(identity, runId).nodes[0]!.id, "reveal");
-  // Evidence may settle over several observations at this difficulty.
-  for (let wait = 0; wait < 8; wait += 1) {
-    if (harness.observe(identity, runId).nodes.some((n) => n.kind === "evidence")) break;
+
+  const reveals = new Set<string>(RUN.mission.revealAliases);
+  const reveal = nodesOf().find((node) => reveals.has(node.name));
+  assert.ok(reveal);
+  harness.act(identity, runId, reveal.id, "reveal");
+
+  // Evidence settles over observations and may sit inside a scope.
+  for (let wait = 0; wait < 10; wait += 1) {
+    const nodes = nodesOf();
+    if (nodes.some((node) => node.kind === "evidence")) break;
+    const scope = nodes.find(
+      (node) => node.meta === "Encloses the authoritative record"
+    );
+    if (scope) harness.act(identity, runId, scope.id, "open");
   }
   return runId;
 }

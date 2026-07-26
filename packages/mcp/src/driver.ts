@@ -5,8 +5,8 @@
  * why it is the only place that decides what "the interface" means. The
  * synthetic driver below serves the generated topology directly as a bounded
  * graph. A browser driver against the real gym target implements the same
- * interface, so the fidelity/throughput fork stays a swappable implementation
- * detail rather than an architectural commitment (see docs/benchmark-design.md).
+ * interface, so fidelity mode remains a swappable implementation rather than an
+ * architectural commitment (see docs/benchmark-design.md).
  *
  * Two invariants hold for every driver:
  *
@@ -57,9 +57,21 @@ export interface BenchDriver {
   evidenceVisible(): boolean;
 }
 
+type Role =
+  | "nav-correct"
+  | "nav-wrong"
+  | "container"
+  | "queue"
+  | "needle"
+  | "decoy"
+  | "reveal"
+  | "scope"
+  | "evidence"
+  | "churn";
+
 interface Target {
   readonly node: BenchNode;
-  readonly role: "nav-correct" | "nav-wrong" | "queue" | "needle" | "decoy" | "reveal" | "evidence";
+  readonly role: Role;
   readonly decoyValue?: string;
 }
 
@@ -68,52 +80,99 @@ function opaqueId(run: RunConfig, version: number, discriminator: string): strin
 }
 
 /**
- * Serves the generated topology as a bounded graph, with no browser involved.
- *
- * The adversarial mechanics that bear on reasoning are all preserved: the
- * control labels drift per seed, the decoys are transposition-distance
- * near-duplicates, evidence is gated behind a reveal, and every act retires
- * outstanding handles. What is intentionally absent is DOM realism — shadow
- * boundaries and wrapper depth are obstacles for a browser automation library,
- * not for an agent consuming a graph protocol.
- */
-/**
  * Graph-native analogues of the run's difficulty mutations.
  *
- * The generator computes eight levers; a first version of this driver consumed
- * two, on the reasoning that the rest were DOM-realism concerns a graph
- * protocol cannot express. Measurement showed that was wrong in an expensive
- * way — with six levers inert the difficulty tiers did not discriminate at all.
- * Most of them do have honest graph analogues; they just have to be built.
- *
- * `late-evidence` becomes settling time measured in observations rather than
- * milliseconds: revealing does not immediately produce evidence, and an agent
- * that assumes its act completed finds nothing to read. Deterministic and
- * instant, so throughput is unaffected.
+ * The generator computes eight levers. An earlier version of this driver
+ * consumed two, on the reasoning that the rest were DOM-realism concerns a
+ * graph protocol cannot express. Measurement disproved that: with six levers
+ * inert the difficulty tiers did not discriminate at all. Every one of them has
+ * an honest analogue once "the interface" is understood as the graph rather
+ * than the DOM.
  */
 interface Pressure {
-  /** Observations required after a reveal before evidence materializes. */
+  /** `late-evidence`: observations required after a reveal before evidence lands. */
   readonly settleObservations: number;
+  /** `deep-nesting`: neutral containers to traverse before the candidate set. */
+  readonly hops: number;
+  /** `dom-churn`: transient distractors regenerated on every graph version. */
+  readonly churnNodes: number;
+  /** `semantic-drift`: control labels rotate through their aliases mid-run. */
+  readonly drift: boolean;
+  /** `shadow-boundary`: evidence sits inside a scope that must be opened. */
+  readonly shadowScope: boolean;
+}
+
+function intensityOf(run: RunConfig, id: string): number | undefined {
+  return run.mutations.find((mutation) => mutation.id === id)?.intensity;
 }
 
 function pressureFor(run: RunConfig): Pressure {
-  const late = run.mutations.find((mutation) => mutation.id === "late-evidence");
+  const late = intensityOf(run, "late-evidence");
+  const nesting = intensityOf(run, "deep-nesting");
+  const churn = intensityOf(run, "dom-churn");
   return {
-    settleObservations: late ? 1 + Math.floor(late.intensity / 45) : 0
+    settleObservations: late === undefined ? 0 : 1 + Math.floor(late / 45),
+    hops: nesting === undefined ? 0 : 1 + Math.floor(nesting / 50),
+    churnNodes: churn === undefined ? 0 : 1 + Math.floor(churn / 35),
+    drift: intensityOf(run, "semantic-drift") !== undefined,
+    shadowScope: intensityOf(run, "shadow-boundary") !== undefined
   };
 }
 
+const churnPool = [
+  "Recently viewed",
+  "Saved filters",
+  "Pinned items",
+  "Team activity",
+  "Draft notes",
+  "Shared views",
+  "Recent exports"
+] as const;
+
+/**
+ * Serves the generated topology as a bounded graph, with no browser involved.
+ *
+ * Every adversarial mechanic that bears on reasoning is preserved: labels drift
+ * per seed *and* mid-run, decoys are transposition-distance near-duplicates
+ * that also contest the authoritative marker, evidence is gated behind a reveal
+ * and a settling period, containers stand between the control and the candidate
+ * set, distractors churn on every version, and each act retires outstanding
+ * handles.
+ */
 export class SyntheticDriver implements BenchDriver {
   private version = 1;
   private stage = 0;
   private registry = new Map<string, Target>();
   private revealed = false;
   private settling = 0;
+  private hopsRemaining: number;
+  private scopeOpened = false;
+  private driftStep = 0;
   private readonly pressure: Pressure;
 
   constructor(private readonly run: RunConfig) {
     this.pressure = pressureFor(run);
+    this.hopsRemaining = this.pressure.hops;
     this.rebuild();
+  }
+
+  /**
+   * The current label for a control.
+   *
+   * Under `semantic-drift` the same functional control presents a different
+   * alias as the run proceeds, so an agent that cached "click Coverage history"
+   * finds it now reads "Plan timeline". Rotation stays inside the mission's own
+   * alias pool, which keeps the control identifiable by meaning even when its
+   * name has moved — the distinction the gym exists to test.
+   *
+   * Record titles deliberately do not drift: they are data, not workflow
+   * language, and a moving answer would be a different (and unfair) test.
+   */
+  private alias(pool: readonly string[], base: string): string {
+    if (!this.pressure.drift || pool.length === 0) return base;
+    const index = pool.indexOf(base);
+    const start = index === -1 ? 0 : index;
+    return pool[(start + this.driftStep) % pool.length] ?? base;
   }
 
   private rebuild(): void {
@@ -130,30 +189,65 @@ export class SyntheticDriver implements BenchDriver {
       registry.set(id, { ...target, node: { ...target.node, id } } as Target);
     };
 
-    if (this.stage === 0) {
-      for (const [index, item] of this.run.navigation.entries()) {
-        add(`nav:${index}:${item}`, {
-          role: item === this.run.rootLabel ? "nav-correct" : "nav-wrong",
+    // `dom-churn`: transient surfaces that regenerate with every graph version.
+    // They are actionable and lead nowhere, so a careless agent burns a turn.
+    const addChurn = (where: string) => {
+      for (let index = 0; index < this.pressure.churnNodes; index += 1) {
+        const name =
+          churnPool[(this.version * 3 + index * 5) % churnPool.length] ?? "Recent activity";
+        add(`churn:${where}:${index}:${this.version}`, {
+          role: "churn",
           node: {
             kind: "region",
-            name: item,
+            name,
             state: ["visible", "actionable"],
             meta: "Workspace area"
           }
         });
       }
+    };
+
+    if (this.stage === 0) {
+      for (const [index, item] of this.run.navigation.entries()) {
+        const isRoot = item === this.run.rootLabel;
+        add(`nav:${index}:${item}`, {
+          role: isRoot ? "nav-correct" : "nav-wrong",
+          node: {
+            kind: "region",
+            name: isRoot ? this.alias(this.run.mission.rootAliases, item) : item,
+            state: ["visible", "actionable"],
+            meta: "Workspace area"
+          }
+        });
+      }
+      addChurn("nav");
     }
 
     if (this.stage === 1) {
-      add("queue", {
-        role: "queue",
-        node: {
-          kind: "control",
-          name: this.run.queueLabel,
-          state: ["visible", "actionable"],
-          meta: "Expands the candidate set for this member"
-        }
-      });
+      if (this.hopsRemaining > 0) {
+        // `deep-nesting`: a neutral container standing between the control and
+        // the candidate set. Costs an action and another chance to go stale.
+        add(`container:${this.hopsRemaining}`, {
+          role: "container",
+          node: {
+            kind: "region",
+            name: `Section ${this.run.signature.slice(0, 3)}-${this.hopsRemaining}`,
+            state: ["visible", "actionable"],
+            meta: "Grouping region"
+          }
+        });
+      } else {
+        add("queue", {
+          role: "queue",
+          node: {
+            kind: "control",
+            name: this.alias(this.run.mission.queueAliases, this.run.queueLabel),
+            state: ["visible", "actionable"],
+            meta: "Expands the candidate set for this member"
+          }
+        });
+      }
+      addChurn("queue");
     }
 
     if (this.stage === 2) {
@@ -169,6 +263,7 @@ export class SyntheticDriver implements BenchDriver {
           }
         });
       }
+      addChurn("records");
     }
 
     if (this.stage === 3) {
@@ -176,23 +271,38 @@ export class SyntheticDriver implements BenchDriver {
         role: "reveal",
         node: {
           kind: "control",
-          name: this.run.revealLabel,
+          name: this.alias(this.run.mission.revealAliases, this.run.revealLabel),
           state: ["visible", "actionable"],
           meta: "Requests the authoritative record from the carrier"
         }
       });
+      addChurn("reveal");
     }
 
     if (this.stage === 4 && this.revealed && this.settling <= 0) {
-      add("evidence", {
-        role: "evidence",
-        node: {
-          kind: "evidence",
-          name: this.run.mission.needleLabel,
-          state: ["visible", "readable"],
-          meta: this.run.needle.proof
-        }
-      });
+      if (this.pressure.shadowScope && !this.scopeOpened) {
+        // `shadow-boundary`: the evidence is not in the observation until the
+        // enclosing scope is opened. A flat read of the graph does not find it.
+        add("scope", {
+          role: "scope",
+          node: {
+            kind: "region",
+            name: "Verified evidence vault",
+            state: ["visible", "actionable"],
+            meta: "Encloses the authoritative record"
+          }
+        });
+      } else {
+        add("evidence", {
+          role: "evidence",
+          node: {
+            kind: "evidence",
+            name: this.run.mission.needleLabel,
+            state: ["visible", "readable"],
+            meta: this.run.needle.proof
+          }
+        });
+      }
     }
 
     this.registry = registry;
@@ -213,7 +323,12 @@ export class SyntheticDriver implements BenchDriver {
   }
 
   evidenceVisible(): boolean {
-    return this.stage === 4 && this.revealed && this.settling <= 0;
+    return (
+      this.stage === 4 &&
+      this.revealed &&
+      this.settling <= 0 &&
+      (!this.pressure.shadowScope || this.scopeOpened)
+    );
   }
 
   act(nodeId: string, action: BenchAction): ActOutcome {
@@ -242,6 +357,7 @@ export class SyntheticDriver implements BenchDriver {
 
     const before = [...this.registry.keys()];
     this.version += 1;
+    this.driftStep += 1;
     let note: string;
 
     switch (target.role) {
@@ -252,6 +368,16 @@ export class SyntheticDriver implements BenchDriver {
       case "nav-wrong":
         this.stage = 0;
         note = `${target.node.name} is a plausible branch, but it does not satisfy this mission.`;
+        break;
+      case "churn":
+        note = `${target.node.name} is an ancillary surface and holds nothing for this mission.`;
+        break;
+      case "container":
+        this.hopsRemaining = Math.max(0, this.hopsRemaining - 1);
+        note =
+          this.hopsRemaining > 0
+            ? "Opened a grouping region. The candidate control is nested deeper."
+            : "Opened the last grouping region.";
         break;
       case "queue":
         this.stage = 2;
@@ -274,6 +400,10 @@ export class SyntheticDriver implements BenchDriver {
             ? "Request accepted. The carrier has not returned the record yet."
             : "Authoritative evidence returned.";
         break;
+      case "scope":
+        this.scopeOpened = true;
+        note = "Crossed the evidence boundary.";
+        break;
       case "evidence":
         note = `${this.run.mission.needleLabel}: ${this.run.needle.value}`;
         break;
@@ -291,7 +421,7 @@ export class SyntheticDriver implements BenchDriver {
   }
 
   /** Role lookup for the session's scoring, never exposed to the agent. */
-  roleOf(nodeId: string): Target["role"] | undefined {
+  roleOf(nodeId: string): Role | undefined {
     return this.registry.get(nodeId)?.role;
   }
 }

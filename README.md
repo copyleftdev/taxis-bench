@@ -235,11 +235,14 @@ mutations than a *hostile* one. After fixing all three:
 
 | Tier | Zero-information items | Mean pass | Mean discrimination |
 | --- | --- | --- | --- |
-| measured | 14 / 20 | 91% | 2.81 |
-| hostile | 10 / 20 | 87% | 3.37 |
-| merciless | **3 / 20** | **71%** | **3.63** |
+| measured | 4 / 20 | 71% | 3.12 |
+| hostile | 1 / 20 | 59% | 3.01 |
+| merciless | **1 / 20** | **51%** | **3.46** |
 
-Monotone in all three columns. See
+All eight difficulty levers now reach the agent as graph-native analogues —
+settling measured in observations, containers to traverse, an evidence scope,
+mid-run label rotation, and churning distractors. Items carrying no information
+fell from 28 to **6 of 60**, and ability recovery is Spearman **1.000**. See
 [`docs/benchmark-design.md`](docs/benchmark-design.md).
 
 ```bash

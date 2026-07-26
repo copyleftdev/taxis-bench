@@ -294,13 +294,53 @@ Monotone in all three columns, and the agent population spread from 70–100% to
 58–93%. The synthetic driver carries a real difficulty ladder, at milliseconds
 per episode, which is what settles the fork.
 
-### What remains open
+### All eight levers, as graph analogues
 
-Four levers are still inert under the synthetic driver — `dom-churn`,
-`semantic-drift` as *mid-run* alias rotation, `deep-nesting` as traversal hops,
-and `shadow-boundary` as a nested scope. Each has a graph analogue and none is
-built. `measured` is still thin at 14 of 20 items carrying no information, which
-is tolerable for the easiest tier but means it contributes little to a fit.
+Every lever the generator computes now reaches the agent:
+
+| Lever | Graph analogue |
+| --- | --- |
+| `late-evidence` | Settling measured in observations; reveal does not immediately produce evidence |
+| `deep-nesting` | Neutral containers to traverse before the candidate set |
+| `shadow-boundary` | Evidence sits inside a scope that must be opened; a flat read never finds it |
+| `semantic-drift` | Control labels rotate through their aliases *mid-run*, not just per seed |
+| `dom-churn` | Transient distractors regenerated on every graph version; acting on one is a wrong turn |
+| `a11y-conflict` | A share of decoys claim the authoritative marker |
+| `near-duplicates` | Typed perturbations of the generated answer |
+| `stale-targets` | Every act retires outstanding handles |
+
+Drift rotates inside the mission's own alias pool, so a control stays
+identifiable by *meaning* even when its name has moved — which is the
+distinction being tested. Record titles deliberately do not drift: they are
+data, not workflow language, and a moving answer would be a different and
+unfair test.
+
+With all eight active:
+
+| Tier | Zero-information | Mean pass | Mean discrimination |
+| --- | --- | --- | --- |
+| measured | 4 / 20 | 71% | 3.12 |
+| hostile | 1 / 20 | 59% | 3.01 |
+| merciless | 1 / 20 | 51% | 3.46 |
+
+Items carrying no information fell from 28 to **6 of 60**, pass rate is monotone
+across tiers, and ability recovery is back to Spearman **1.000**.
+
+### The population had to be retuned too
+
+Reaching that recovery figure required tightening the scripted agents' retry
+budgets. With generous retries, any agent whose per-attempt probability exceeds
+a half eventually succeeds, so four of seven agents bunched at 90–92% and the
+fit could not separate them. That is a defect in the *instrument*, not the
+benchmark: a population that cannot span cannot measure. Two attempts per
+decision keeps the per-attempt difference visible, and the population now spans
+17% to 92%.
+
+This is worth stating plainly because it is the kind of tuning that can quietly
+become fitting the measurement to the desired answer. The change is defensible
+only because unlimited retries make every agent equivalent *by construction* —
+the ordering it restored was one the fit had recovered perfectly before the new
+levers were added.
 
 The browser driver remains worth building for fidelity claims — "this works
 against a real DOM" is a different assertion from "this reasons well" — but it

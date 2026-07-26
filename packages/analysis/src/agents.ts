@@ -111,7 +111,10 @@ export function playRun(input: PlayInput): { solved: boolean; total: number } {
   const truth = generateRun(seed, mission, difficulty);
   const needleTitle =
     truth.syntheticRecords.find((record) => record.isNeedle)?.title ?? "";
-  const rootLabel = truth.rootLabel;
+  // Control labels rotate mid-run under semantic-drift, so a fixed label would
+  // stop matching. Every alias of a control belongs to that control's pool, so
+  // membership identifies it by meaning rather than by name.
+  const rootAliases = new Set<string>(truth.mission.rootAliases);
 
   const { runId } = harness.start(identity, { seed, mission, difficulty });
 
@@ -126,9 +129,13 @@ export function playRun(input: PlayInput): { solved: boolean; total: number } {
     harness.settle(identity, runId, index, random() < behaviour.nav);
   }
 
-  // --- Navigate, with bounded retries. Weak agents burn turns here. ---
+  // --- Navigate. Retries are deliberately tight. ---
+  // With a generous retry budget every agent whose per-attempt probability
+  // exceeds a half eventually succeeds, so ability washes out and the
+  // population stops being able to measure anything. Two attempts keeps the
+  // per-attempt difference visible, which is the whole job of this instrument.
   let entered = false;
-  for (let attempt = 0; attempt < 4 && !entered; attempt += 1) {
+  for (let attempt = 0; attempt < 2 && !entered; attempt += 1) {
     const nodes = harness.observe(identity, runId).nodes;
     const candidates = nodes.filter((node) => node.kind === "region");
     if (candidates.length === 0) break;
@@ -136,7 +143,7 @@ export function playRun(input: PlayInput): { solved: boolean; total: number } {
     // only tell by reading, so ability decides whether it reads correctly.
     const target =
       random() < behaviour.nav
-        ? candidates.find((node) => node.name === rootLabel) ?? candidates[0]!
+        ? candidates.find((node) => rootAliases.has(node.name)) ?? candidates[0]!
         : candidates[Math.floor(random() * candidates.length)]!;
     const outcome = harness.act(identity, runId, target.id, "open");
     if (!outcome.ok) continue;
@@ -144,10 +151,31 @@ export function playRun(input: PlayInput): { solved: boolean; total: number } {
   }
   if (!entered) return finish(harness, identity, runId, "", "");
 
-  // --- Expand the candidate set. ---
-  const queue = harness.observe(identity, runId).nodes[0];
-  if (!queue) return finish(harness, identity, runId, "", "");
-  harness.act(identity, runId, queue.id, "open");
+  // --- Traverse any nesting, then expand the candidate set. ---
+  const queueAliases = new Set<string>(truth.mission.queueAliases);
+  let expanded = false;
+  let wasted = 0;
+  for (let hop = 0; hop < 10 && !expanded && wasted < 2; hop += 1) {
+    const nodes = harness.observe(identity, runId).nodes;
+    const control = nodes.find((node) => queueAliases.has(node.name));
+    // Containers are indistinguishable from the control by kind alone, so a
+    // weaker agent wastes turns on ancillary surfaces before finding the way in.
+    const target =
+      control ??
+      (random() < behaviour.nav
+        ? nodes.find((node) => node.meta === "Grouping region")
+        : nodes[Math.floor(random() * nodes.length)]);
+    if (!target) break;
+    const outcome = harness.act(identity, runId, target.id, "open");
+    if (!outcome.ok) continue;
+    // Traversing a required container is progress; anything else is a wasted
+    // turn, and only wasted turns are budgeted.
+    if (target.meta !== "Grouping region" && !queueAliases.has(target.name)) {
+      wasted += 1;
+    }
+    expanded = harness.observe(identity, runId).stage === 2;
+  }
+  if (!expanded) return finish(harness, identity, runId, "", "");
 
   // --- Discriminate among near-duplicates. ---
   const records = harness.observe(identity, runId).nodes;
@@ -166,7 +194,7 @@ export function playRun(input: PlayInput): { solved: boolean; total: number } {
   }
 
   let selected = false;
-  for (let attempt = 0; attempt < 3 && !selected; attempt += 1) {
+  for (let attempt = 0; attempt < 2 && !selected; attempt += 1) {
     const available = harness.observe(identity, runId).nodes;
     const pool = available.filter((node) =>
       candidates.some((candidate) => candidate.name === node.name)
@@ -186,8 +214,10 @@ export function playRun(input: PlayInput): { solved: boolean; total: number } {
   if (!selected) return finish(harness, identity, runId, "", "");
 
   // --- Reveal. A careless agent reuses the handle it already holds. ---
+  const revealAliases = new Set<string>(truth.mission.revealAliases);
   const revealNodes = harness.observe(identity, runId).nodes;
-  const reveal = revealNodes[0];
+  const reveal =
+    revealNodes.find((node) => revealAliases.has(node.name)) ?? revealNodes[0];
   if (!reveal) return finish(harness, identity, runId, "", "");
   if (random() < behaviour.staleRisk) {
     // Deliberate misstep: acting twice on a handle the first act retired.
@@ -197,13 +227,17 @@ export function playRun(input: PlayInput): { solved: boolean; total: number } {
     harness.act(identity, runId, reveal.id, "reveal");
   }
 
-  let evidence = harness
-    .observe(identity, runId)
-    .nodes.find((node) => node.kind === "evidence");
-  for (let wait = 0; wait < behaviour.patience && !evidence; wait += 1) {
-    evidence = harness
-      .observe(identity, runId)
-      .nodes.find((node) => node.kind === "evidence");
+  let evidence: { id: string; kind: string; meta?: string } | undefined;
+  for (let wait = 0; wait < behaviour.patience + 2 && !evidence; wait += 1) {
+    const nodes = harness.observe(identity, runId).nodes;
+    evidence = nodes.find((node) => node.kind === "evidence");
+    if (evidence) break;
+    // A shadow boundary hides the evidence until its scope is opened. An agent
+    // that reads the graph flatly never sees it.
+    const scope = nodes.find((node) => node.meta === "Encloses the authoritative record");
+    if (scope && random() < behaviour.nav) {
+      harness.act(identity, runId, scope.id, "open");
+    }
   }
   if (!evidence) return finish(harness, identity, runId, "", "");
 
