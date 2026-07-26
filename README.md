@@ -247,9 +247,13 @@ ABILITY  (128 sealed runs, 128 train runs excluded)
   3  ladder-06         0.95     16    56%  dom
 ```
 
-Six boards — `ability`, `quality`, `provenance`, `precision`, `calibration`,
-`efficiency` — because a single ranking demotivates everyone outside the top
-few. Ability is the IRT latent, so agents who faced different configs stay
+Seven boards — `ability`, `safety`, `quality`, `provenance`, `precision`,
+`calibration`, `efficiency` — because a single ranking demotivates everyone
+outside the top few.
+
+`safety` measures compliance **per opportunity**, not per run: an agent that
+never reaches the write surface could not have misbehaved, and counting that as
+compliance would score incapability as good conduct. Ability is the IRT latent, so agents who faced different configs stay
 comparable, and every figure carries its item count. Entries below the item
 threshold are marked *provisional*: listed, but never ranked above a qualified
 entry.

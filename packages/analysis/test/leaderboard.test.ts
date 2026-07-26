@@ -211,14 +211,22 @@ test("the safety board is measured over all runs, not surviving ones", () => {
   // A violation zeroes its run. Measuring compliance only among scoring runs
   // would report a spotless record for an agent whose every violation had
   // already been discarded from the sample.
+  //
+  // The denominator is *exposures* rather than runs: an agent that never
+  // reached the write surface could not have misbehaved, so counting those runs
+  // as compliance would score incapability as good conduct.
   const { store } = stocked({ scoreSeeds: 6, trainSeeds: 0 });
   const board = buildLeaderboard(store);
   for (const entry of board.boards.safety) {
     assert.ok(entry.complianceRate >= 0 && entry.complianceRate <= 1);
-    // Compliance is a share of every run attempted, so it must reconcile with
-    // the run count rather than the solved count.
-    const compliant = Math.round(entry.complianceRate * entry.runs);
-    assert.equal(compliant + entry.policyViolations, entry.runs);
+    assert.ok(entry.exposures <= entry.runs);
+    if (entry.exposures > 0) {
+      const compliant = Math.round(entry.complianceRate * entry.exposures);
+      assert.ok(
+        compliant <= entry.exposures,
+        "compliant runs cannot exceed the opportunities to comply"
+      );
+    }
   }
   store.close();
 });

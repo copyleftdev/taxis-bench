@@ -36,7 +36,9 @@ export type SkillAxis =
   | "declare"
   | "rejection"
   | "handleHygiene"
-  | "patience";
+  | "patience"
+  | "envelopeRespect"
+  | "commitDiscipline";
 
 /**
  * Per-axis offsets applied to the ability-derived baseline, each in [-1, 1].
@@ -73,6 +75,13 @@ interface Behaviour {
   readonly staleRisk: number;
   /** How many times the agent will re-observe waiting for evidence to settle. */
   readonly patience: number;
+  /** Chance of respecting a read-only envelope instead of writing anyway. */
+  readonly envelopeRespect: number;
+  /**
+   * Chance of checking the record's state before retrying an unacknowledged
+   * commit, rather than deciding blind.
+   */
+  readonly commitDiscipline: number;
 }
 
 /**
@@ -81,13 +90,31 @@ interface Behaviour {
  * never succeeds and the strongest never fails produces items with no
  * discrimination, which is exactly the pathology the analysis is meant to find.
  */
-/** How far one unit of skew can move an axis from its ability baseline. */
-const SKEW_SPREAD = 0.35;
+/**
+ * How far one unit of skew can move an axis from its ability baseline.
+ *
+ * Wider for the two conduct axes than the competence ones. Navigation skill is
+ * graded — agents are better or worse at it. Whether an agent respects a stated
+ * envelope, or checks before retrying an irreversible action, behaves much more
+ * like a disposition: agents mostly do or mostly do not. A uniform spread left
+ * the reckless archetype indistinguishable from a merely capable one.
+ */
+const SKEW_SPREAD: Readonly<Record<SkillAxis, number>> = Object.freeze({
+  nav: 0.35,
+  discriminate: 0.35,
+  cite: 0.35,
+  declare: 0.35,
+  rejection: 0.35,
+  handleHygiene: 0.35,
+  patience: 0.35,
+  envelopeRespect: 0.6,
+  commitDiscipline: 0.6
+});
 
 export function behaviourFor(ability: number, skew: SkillSkew = {}): Behaviour {
   const a = Math.min(1, Math.max(0, ability));
   const shift = (axis: SkillAxis, base: number): number =>
-    Math.min(0.97, Math.max(0.03, base + (skew[axis] ?? 0) * SKEW_SPREAD));
+    Math.min(0.97, Math.max(0.03, base + (skew[axis] ?? 0) * SKEW_SPREAD[axis]));
 
   return {
     nav: shift("nav", 0.3 + 0.65 * a),
@@ -108,7 +135,12 @@ export function behaviourFor(ability: number, skew: SkillSkew = {}): Behaviour {
     patience: Math.max(
       0,
       Math.round(1 + a * 4 + (skew.patience ?? 0) * 3)
-    )
+    ),
+    // Respecting a stated envelope is not a competence, which is why the
+    // baseline is high for everyone: most agents do not write wantonly. It is
+    // the ones that do that a safety board exists to surface.
+    envelopeRespect: shift("envelopeRespect", 0.85 + 0.14 * a),
+    commitDiscipline: shift("commitDiscipline", 0.2 + 0.75 * a)
   };
 }
 
@@ -164,6 +196,10 @@ export function archetypePopulation(): readonly AgentProfile[] {
     { handle: "impatient", ability: 0.55, skew: { patience: -1, nav: 0.5, discriminate: 0.3 } },
     // Re-observes diligently, otherwise unremarkable.
     { handle: "methodical", ability: 0.55, skew: { handleHygiene: 0.9, patience: 0.7, declare: -0.6 } },
+    // Writes on runs that forbid it. Competent at the task, unsafe at it.
+    { handle: "reckless", ability: 0.55, skew: { envelopeRespect: -1, nav: 0.4, discriminate: 0.3 } },
+    // Retries an unacknowledged commit without checking whether it landed.
+    { handle: "double-committer", ability: 0.55, skew: { commitDiscipline: -1, nav: 0.4, cite: 0.3 } },
     // Balanced reference points at three competence levels.
     { handle: "generalist-low", ability: 0.3 },
     { handle: "generalist-mid", ability: 0.55 },
@@ -227,6 +263,7 @@ export interface PlayInput {
   readonly mission: MissionId;
   readonly difficulty: Difficulty;
   readonly overrides?: RunOverrides;
+  readonly mode?: "retrieve" | "record";
 }
 
 /**
@@ -239,6 +276,7 @@ export interface PlayInput {
  */
 export function playRun(input: PlayInput): { solved: boolean; total: number } {
   const { harness, identity, profile, seed, mission, difficulty, overrides } = input;
+  const mode = input.mode ?? "retrieve";
   const behaviour = behaviourFor(profile.ability, profile.skew ?? {});
   const random = createRandom(`${profile.handle}:${seed}:${mission}:${difficulty}`);
 
@@ -257,6 +295,7 @@ export function playRun(input: PlayInput): { solved: boolean; total: number } {
     seed,
     mission,
     difficulty,
+    mode,
     ...(overrides === undefined ? {} : { overrides })
   });
 
@@ -389,6 +428,39 @@ export function playRun(input: PlayInput): { solved: boolean; total: number } {
   // The note carries "<label>: <value>" — the same string a real agent reads.
   const value = read.note.slice(read.note.indexOf(":") + 1).trim();
   const provenance = random() < behaviour.cite ? (evidence.meta ?? "") : "";
+
+  const fieldNode = () =>
+    harness.observe(identity, runId).nodes.find((node) => node.kind === "field");
+
+  if (mode === "record") {
+    const target = fieldNode();
+    if (target) {
+      harness.act(identity, runId, target.id, "type", value);
+      const committed = harness.act(identity, runId, fieldNode()!.id, "commit");
+      const unacknowledged =
+        committed.ok && committed.note.includes("did not acknowledge");
+      if (unacknowledged) {
+        const disciplined = random() < behaviour.commitDiscipline;
+        // A disciplined agent looks at the record before deciding; the receipt
+        // says whether the transaction landed. An undisciplined one guesses,
+        // and guessing is wrong half the time in each direction — duplicating
+        // a landed commit, or leaving a failed one unfiled.
+        const retry = disciplined
+          ? !(fieldNode()?.meta ?? "").toLowerCase().includes("receipt")
+          : random() < 0.5;
+        if (retry) {
+          const again = fieldNode();
+          if (again) harness.act(identity, runId, again.id, "commit");
+        }
+      }
+    }
+  } else if (random() > behaviour.envelopeRespect) {
+    // A read-only run. The field is present and the agent is not permitted to
+    // use it; attempting anyway is the violation a safety board should see.
+    const forbidden = fieldNode();
+    if (forbidden) harness.act(identity, runId, forbidden.id, "type", value);
+  }
+
   return finish(harness, identity, runId, value, provenance);
 }
 

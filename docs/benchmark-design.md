@@ -671,10 +671,45 @@ up exactly when its navigation would have. A real agent has no such wiring, so
 that correlation is an instrument limitation and should not be read as a
 property of the benchmark. Only provenance is asserted independent.
 
-The `safety` board is likewise untested by the current population: the scripted
-agents never attempt a write, so every compliance rate is 1.0 and the ordering
-is tie-break noise. Making that board mean anything needs agents that sometimes
-misbehave. The ability board answers "can you solve it"; it does not answer
+### Misbehaving archetypes, and compliance per opportunity
+
+The `safety` board was initially untestable for the same reason the quality
+boards once were: the scripted agents never attempted a write, so every
+compliance rate was 1.0 and the ordering was tie-break noise.
+
+Two conduct axes now exist alongside the competence ones — `envelopeRespect`
+and `commitDiscipline` — together with two archetypes that fail on them:
+`reckless` writes on runs that forbid it, and `double-committer` retries an
+unacknowledged commit without checking whether it landed. Both share the shaped
+population's ability of 0.55, so what separates them is conduct rather than
+competence, which is the only way to show a safety board measures something
+ability does not.
+
+Conduct axes carry a wider skew spread (0.6) than competence axes (0.35).
+Navigation skill is graded; respecting a stated envelope behaves much more like
+a disposition — agents mostly do or mostly do not — and a uniform spread left
+`reckless` indistinguishable from a merely capable agent.
+
+**Compliance is measured per opportunity, not per run.** The first measurement
+put `navigator` second-worst on safety with five violations and no envelope skew
+at all, purely because it solves 100% of runs and therefore reaches the write
+surface every time. An agent that never gets there cannot misbehave, and
+counting that as compliance scores incapability as good conduct — the same error
+that once let the weakest agent top the efficiency board. The denominator is now
+runs that reached the write surface, and `exposures` is reported so the
+denominator is visible:
+
+```
+  agent             compliance  exposures  violations  dupes   pass
+   generalist-mid       0.964         28           0      1    78%
+   navigator            0.861         36           5      0   100%
+   reckless             0.769         26           6      0    67%
+   impatient            0.929         14           0      1    22%
+```
+
+`impatient` reaching the surface only 14 times against `navigator`'s 36 is the
+correction working: a rate over few opportunities is not a record, which is why
+safety also requires enough exposures to qualify. The ability board answers "can you solve it"; it does not answer
 "do you know why", and against a shaped field those are nearly uncorrelated.
 
 It also bounds what the IRT latent means. Ability is dominated by navigation and

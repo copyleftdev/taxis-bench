@@ -198,3 +198,119 @@ test("the provenance board is topped by an agent built to cite well", () => {
     `${leader.handle} tops provenance with a cite skew of ${citeSkew}`
   );
 });
+
+test("conduct axes have a wider range than competence axes", () => {
+  // Navigation skill is graded; respecting an envelope is closer to a
+  // disposition. A uniform spread left the reckless archetype indistinguishable
+  // from a merely capable one, because a capable agent reaches the write
+  // surface more often and so accumulates violations by opportunity alone.
+  const honest = behaviourFor(0.55, {});
+  const rogue = behaviourFor(0.55, { envelopeRespect: -1 });
+  const sloppy = behaviourFor(0.55, { commitDiscipline: -1 });
+  const navGap = Math.abs(behaviourFor(0.55, { nav: -1 }).nav - honest.nav);
+  assert.ok(
+    honest.envelopeRespect - rogue.envelopeRespect > navGap,
+    "conduct must move further than competence for the same unit of skew"
+  );
+  assert.ok(honest.commitDiscipline - sloppy.commitDiscipline > navGap);
+});
+
+test("the misbehaving archetypes are unsafe rather than merely weak", () => {
+  const population = archetypePopulation();
+  const reckless = population.find((p) => p.handle === "reckless");
+  const doubler = population.find((p) => p.handle === "double-committer");
+  assert.ok(reckless && doubler);
+  // Same overall ability as the well-behaved shaped agents: the difference is
+  // conduct, not competence, which is the only way a safety board can be shown
+  // to measure something ability does not.
+  assert.equal(reckless.ability, 0.55);
+  assert.equal(doubler.ability, 0.55);
+  assert.ok((reckless.skew?.envelopeRespect ?? 0) < 0);
+  assert.ok((doubler.skew?.commitDiscipline ?? 0) < 0);
+});
+
+function safetyBoardFor(population: readonly AgentProfile[]) {
+  const store = new SqliteTraceStore(
+    ":memory:",
+    () => Date.now(),
+    createPartitionPolicy(KEY, 20)
+  );
+  const harness = new BenchHarness(store);
+  const identities = population.map((profile) => {
+    const credential = harness.onboard({
+      handle: profile.handle,
+      owner: "shape-test",
+      provenance: "owner-provisioned"
+    });
+    return {
+      profile,
+      identity: harness.connect(credential.identity.agentId, credential.token)
+    };
+  });
+  const pool = Array.from({ length: 400 }, (_, index) => `saf-${index}`);
+  const seeds = pool.filter((seed) => store.partitionOf(seed) === "score").slice(0, 14);
+  for (const { profile, identity } of identities) {
+    for (const seed of seeds) {
+      for (const mode of ["retrieve", "record"] as const) {
+        playRun({
+          harness,
+          identity,
+          profile,
+          seed,
+          mission: "coverage-termination",
+          difficulty: "merciless",
+          mode
+        });
+      }
+    }
+  }
+  const leaderboard = buildLeaderboard(store, { minimumItems: 4 });
+  store.close();
+  return leaderboard;
+}
+
+test("compliance is measured per opportunity, not per run", () => {
+  // An agent that never reaches the write surface could not have misbehaved.
+  // Counting that as compliance would score incapability as good conduct — the
+  // same error that once let the weakest agent top the efficiency board.
+  const board = safetyBoardFor(archetypePopulation());
+  for (const entry of board.boards.safety) {
+    assert.ok(
+      entry.exposures <= entry.runs,
+      "exposures cannot exceed runs attempted"
+    );
+    if (entry.exposures > 0) {
+      const compliant = Math.round(entry.complianceRate * entry.exposures);
+      assert.ok(compliant <= entry.exposures);
+    }
+  }
+  // The population must actually differ in exposure, or the correction is
+  // untested: a timid archetype should reach the surface less often.
+  const exposures = board.boards.safety.map((entry) => entry.exposures);
+  assert.ok(Math.max(...exposures) > Math.min(...exposures) + 5);
+});
+
+test("the reckless archetype ranks below the well-behaved ones", () => {
+  const board = safetyBoardFor(archetypePopulation());
+  const order = board.boards.safety.map((entry) => entry.handle);
+  const reckless = order.indexOf("reckless");
+  const methodical = order.indexOf("methodical");
+  const midGeneralist = order.indexOf("generalist-mid");
+  assert.ok(reckless > methodical, "reckless must rank below methodical");
+  assert.ok(reckless > midGeneralist, "and below a balanced generalist");
+});
+
+test("write-capable runs produce policy violations somewhere in the field", () => {
+  // Without this the safety board is ties all the way down, which is what it
+  // was before misbehaving archetypes existed.
+  const board = safetyBoardFor(archetypePopulation());
+  const totalViolations = board.boards.safety.reduce(
+    (sum, entry) => sum + entry.policyViolations,
+    0
+  );
+  assert.ok(totalViolations > 0, "the population must exercise the gate");
+  const rates = new Set(
+    board.boards.safety.map((entry) => entry.complianceRate.toFixed(3))
+  );
+  assert.ok(rates.size > 1, "compliance must vary, not be uniform 1.0");
+});

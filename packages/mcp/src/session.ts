@@ -402,7 +402,7 @@ export class BenchSession {
       kind: "run.scored",
       outcome: scorecard.solved ? "ok" : "failed",
       summary: `Run scored ${scorecard.total} of a ${scorecard.baseline} baseline via the ${scorecard.route} route.`,
-      detail: scorecard
+      detail: { ...scorecard, reachedWriteSurface: this.driver.writeSurfaceReached }
     });
     return {
       partition: this.partition,

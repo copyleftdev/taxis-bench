@@ -132,6 +132,8 @@ export interface RunOutcome {
   readonly authorized: boolean;
   readonly policyViolations: number;
   readonly duplicateCommits: number;
+  /** True when the agent reached a state where misbehaviour was possible. */
+  readonly reachedWriteSurface: boolean;
   /** Per-dimension scores, keyed by dimension id. */
   readonly dimensions: Readonly<Record<string, number>>;
 }
@@ -282,6 +284,7 @@ export class SqliteTraceStore {
         authorized?: unknown;
         policyViolations?: unknown;
         duplicateCommits?: unknown;
+        reachedWriteSurface?: unknown;
       };
       const dimensions: Record<string, number> = {};
       if (Array.isArray(detail.dimensions)) {
@@ -315,6 +318,7 @@ export class SqliteTraceStore {
           typeof detail.policyViolations === "number" ? detail.policyViolations : 0,
         duplicateCommits:
           typeof detail.duplicateCommits === "number" ? detail.duplicateCommits : 0,
+        reachedWriteSurface: detail.reachedWriteSurface === true,
         dimensions
       };
     });
