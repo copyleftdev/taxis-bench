@@ -70,17 +70,52 @@ Read the middle rows as components, not rivals. Citation (21%) and rejection
 calibration, and that is the intended shape — one citation is weaker evidence of
 understanding than a full account of why the alternatives are wrong.
 
-## Determinism
+## Determinism and contamination resistance
 
 `generateRun(seed, mission, difficulty)` is pure and total: the same triple
 reconstructs an identical adversarial topology forever, while the seed space
 stays unbounded. Failures are reproducible; layouts cannot be memorized.
 
+**The answer is generated too.** Missions carry no answer key — they declare
+what *shape* their outcome takes (`date`, `numeric-id`, `reference`,
+`reason-code`) and how to build its provenance. The outcome, its decoys, and its
+proof are all derived from the seed:
+
 ```
-same seed identical : true
-diff seed differs   : true
-oracle exact        : true
-oracle near-dup     : false
+                       answers  proofs   (across 40 seeds)
+coverage-termination      40      40
+claim-denial              40      40
+prior-authorization       40      40
+secondary-payer           40      40
+```
+
+This matters more than it looks. Before, the four missions held hardcoded
+constants, so the entire answer space was **four strings** no matter how many
+seeds you ran — fine for a private acceptance gym, fatal for a public
+leaderboard, and worse for a training corpus, where a model would learn four
+constants while appearing to learn interface reasoning.
+
+Decoys are **typed perturbations of the generated answer**, never drawn from a
+pool — a decoy is only adversarial if it is a plausible misread of *this* run's
+answer. Each shape corrupts the way that shape actually corrupts in the field:
+
+| Shape | Perturbations |
+| --- | --- |
+| `date` | same day a year off, ±1 day, month/day swap, year end, `Open-ended` |
+| `numeric-id` | adjacent transposition, digit substitution, qualifier suffix, `PAPER` |
+| `reference` | transposition inside the numeric block, substitution in the short block, segment reordering, prefix swap |
+| `reason-code` | code transposition, substitution, suffix, and group swap — mostly holding the narrative *fixed* so discrimination must happen on the code |
+
+A generated `claim-denial` run:
+
+```
+needle: OA-082 — coordination of benefits information required
+decoy:  OA-028 — coordination of benefits information required
+decoy:  OA-084 — coordination of benefits information required
+decoy:  OA-082A — coordination of benefits information required
+decoy:  PI-082 — coordination of benefits information required
+decoy:  PI-028 — service not covered under the member plan
+decoy:  Pending review
 ```
 
 ## Session lifecycle

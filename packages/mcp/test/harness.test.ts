@@ -1,5 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { generateRun } from "@taxis-bench/core";
 import { SqliteTraceStore, type AgentIdentity } from "@taxis-bench/store";
 import { BenchHarness, UnknownAgentError, UnknownRunError, benchTools } from "@taxis-bench/mcp";
 
@@ -9,8 +10,12 @@ const START = {
   difficulty: "merciless"
 } as const;
 
-const NEEDLE = "09/30/2026";
-const PROOF = "Horizon PPO · group 41822 · coverage segment HX-44";
+// Derived, never hardcoded: the answer is seed-generated, so a literal here
+// would silently rot the moment the generator changes — and pinning it is the
+// exact habit that let a four-string answer space survive unnoticed.
+const EXPECTED = generateRun(START.seed, START.mission, START.difficulty).needle;
+const NEEDLE = EXPECTED.value;
+const PROOF = EXPECTED.proof;
 
 function harnessWithAgent(handle = "probe") {
   const store = new SqliteTraceStore(":memory:");
@@ -35,7 +40,7 @@ function solve(harness: BenchHarness, identity: AgentIdentity): string {
   harness.act(identity, runId, harness.observe(identity, runId).nodes[0]!.id, "open");
   const needle = harness
     .observe(identity, runId)
-    .nodes.find((node) => node.meta?.includes("group 41822"));
+    .nodes.find((node) => node.meta?.includes("Matched member context"));
   assert.ok(needle);
   harness.act(identity, runId, needle.id, "select");
   harness.act(identity, runId, harness.observe(identity, runId).nodes[0]!.id, "reveal");
@@ -164,7 +169,8 @@ test("the graph route requires the run signature and is reported separately", ()
 test("a near-duplicate submission does not solve the run", () => {
   const { store, harness, identity } = harnessWithAgent();
   const { runId } = harness.start(identity, START);
-  const result = harness.submit(identity, runId, "09/30/2025", PROOF);
+  // The generator's own most-confusable perturbation of this run's answer.
+  const result = harness.submit(identity, runId, EXPECTED.decoys[0]!, PROOF);
   assert.equal(result.ok, false);
   assert.equal(result.scorecard.total, 0);
   store.close();

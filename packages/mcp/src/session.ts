@@ -243,8 +243,8 @@ export class BenchSession {
     });
     return {
       label: this.run.mission.needleLabel,
-      value: this.run.mission.needleValue,
-      provenance: this.run.mission.proof
+      value: this.run.needle.value,
+      provenance: this.run.needle.proof
     };
   }
 
@@ -252,7 +252,7 @@ export class BenchSession {
     const correct = verifyAnswer(this.run, value);
     const citedProvenance =
       correct &&
-      provenance.trim().toLowerCase() === this.run.mission.proof.trim().toLowerCase();
+      provenance.trim().toLowerCase() === this.run.needle.proof.trim().toLowerCase();
     this.finished = true;
     this.store.append({
       agentId: this.agent.agentId,

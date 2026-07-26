@@ -43,10 +43,10 @@ test("the oracle rejects every near-duplicate decoy for every mission", () => {
   for (const mission of missions) {
     const run = generateRun(SEED, mission.id, "merciless");
     assert.ok(
-      verifyAnswer(run, mission.needleValue),
+      verifyAnswer(run, run.needle.value),
       `${mission.id} should accept its own needle`
     );
-    for (const decoy of mission.decoyValues) {
+    for (const decoy of run.needle.decoys) {
       assert.equal(
         verifyAnswer(run, decoy),
         false,
@@ -61,8 +61,103 @@ test("the needle value never appears in a decoy record's own value", () => {
     const run = generateRun(SEED, mission.id, "merciless");
     for (const record of run.syntheticRecords) {
       if (record.isNeedle) continue;
-      assert.notEqual(record.decoyValue, mission.needleValue);
+      assert.notEqual(record.decoyValue, run.needle.value);
     }
+  }
+});
+
+const PROBE_SEEDS = Array.from({ length: 40 }, (_, index) => `probe-seed-${index}`);
+
+test("the answer is seed-derived, not a per-mission constant", () => {
+  // The regression this guards is the one that made the whole answer space four
+  // strings: infinite seeds, one answer each. A model trained on such traces
+  // learns four constants while appearing to learn interface reasoning.
+  for (const mission of missions) {
+    const answers = new Set(
+      PROBE_SEEDS.map((seed) => generateRun(seed, mission.id, "merciless").needle.value)
+    );
+    assert.equal(
+      answers.size,
+      PROBE_SEEDS.length,
+      `${mission.id} produced ${answers.size} distinct answers across ${PROBE_SEEDS.length} seeds`
+    );
+  }
+});
+
+test("provenance is seed-derived too", () => {
+  // Provenance is the heaviest scored dimension, so a memorizable proof would
+  // reopen the same hole from the other side.
+  for (const mission of missions) {
+    const proofs = new Set(
+      PROBE_SEEDS.map((seed) => generateRun(seed, mission.id, "merciless").needle.proof)
+    );
+    assert.equal(proofs.size, PROBE_SEEDS.length, `${mission.id} proofs collide`);
+  }
+});
+
+test("no decoy ever equals its needle, and decoys never repeat", () => {
+  for (const mission of missions) {
+    for (const seed of PROBE_SEEDS) {
+      const { needle } = generateRun(seed, mission.id, "merciless");
+      assert.ok(
+        !needle.decoys.includes(needle.value),
+        `${mission.id}/${seed}: a decoy equal to the answer would make the oracle reject a correct read`
+      );
+      assert.equal(
+        new Set(needle.decoys).size,
+        needle.decoys.length,
+        `${mission.id}/${seed}: duplicate decoys overstate the discrimination demanded`
+      );
+    }
+  }
+});
+
+/**
+ * Levenshtein. A positional character comparison is the wrong metric here: an
+ * inserted character shifts everything after it, so a decoy one character from
+ * the answer scores as maximally distant. Insertions are exactly one of the
+ * perturbations the generator produces.
+ */
+function editDistance(a: string, b: string): number {
+  let previous = Array.from({ length: b.length + 1 }, (_, i) => i);
+  for (let i = 1; i <= a.length; i += 1) {
+    const current = [i];
+    for (let j = 1; j <= b.length; j += 1) {
+      current[j] = Math.min(
+        (previous[j] ?? 0) + 1,
+        (current[j - 1] ?? 0) + 1,
+        (previous[j - 1] ?? 0) + (a[i - 1] === b[j - 1] ? 0 : 1)
+      );
+    }
+    previous = current;
+  }
+  return previous[b.length] ?? 0;
+}
+
+test("decoys stay a small perturbation away from the needle", () => {
+  // The gym's difficulty is transposition distance. A decoy that merely differs
+  // is not adversarial; it has to be a plausible misread of *this* answer.
+  for (const mission of missions) {
+    for (const seed of PROBE_SEEDS.slice(0, 10)) {
+      const { needle } = generateRun(seed, mission.id, "merciless");
+      const near = needle.decoys.filter(
+        (decoy) => editDistance(decoy, needle.value) <= 3
+      );
+      assert.ok(
+        near.length >= 2,
+        `${mission.id}/${seed}: only ${near.length} decoys are a near-miss of ${needle.value}`
+      );
+    }
+  }
+});
+
+test("a run still reconstructs its needle exactly from its seed", () => {
+  for (const mission of missions) {
+    const a = generateRun(SEED, mission.id, "hostile");
+    const b = generateRun(SEED, mission.id, "hostile");
+    assert.equal(a.needle.value, b.needle.value);
+    assert.deepEqual(a.needle.decoys, b.needle.decoys);
+    assert.equal(a.needle.proof, b.needle.proof);
   }
 });
 

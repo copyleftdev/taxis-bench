@@ -161,7 +161,7 @@ export class SyntheticDriver implements BenchDriver {
           kind: "evidence",
           name: this.run.mission.needleLabel,
           state: ["visible", "readable"],
-          meta: this.run.mission.proof
+          meta: this.run.needle.proof
         }
       });
     }
@@ -236,7 +236,7 @@ export class SyntheticDriver implements BenchDriver {
         note = "Authoritative evidence returned.";
         break;
       case "evidence":
-        note = `${this.run.mission.needleLabel}: ${this.run.mission.needleValue}`;
+        note = `${this.run.mission.needleLabel}: ${this.run.needle.value}`;
         break;
     }
 

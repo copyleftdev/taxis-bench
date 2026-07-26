@@ -1,3 +1,5 @@
+import { generateNeedle, type GeneratedNeedle, type NeedleKind } from "./needle.js";
+
 export type Difficulty = "measured" | "hostile" | "merciless";
 
 export type MissionId =
@@ -17,9 +19,14 @@ export interface Mission {
   recordAliases: readonly string[];
   revealAliases: readonly string[];
   needleLabel: string;
-  needleValue: string;
-  proof: string;
-  decoyValues: readonly string[];
+  /** Shape of this mission's outcome, which determines how it is corrupted. */
+  needleKind: NeedleKind;
+  /**
+   * Builds seed-derived provenance for a generated outcome. A mission carries
+   * no answer and no proof of its own — both are generated per run, so neither
+   * can be memorized across seeds.
+   */
+  buildProof: (random: () => number, value: string) => string;
 }
 
 export interface Mutation {
@@ -44,6 +51,8 @@ export interface RunConfig {
   churnRate: number;
   semanticDrift: number;
   mutations: readonly Mutation[];
+  /** The seed-derived outcome, its decoys, and its provenance. */
+  needle: GeneratedNeedle;
   syntheticRecords: readonly SyntheticRecord[];
 }
 
@@ -69,9 +78,13 @@ export const missions: readonly Mission[] = [
     recordAliases: ["Horizon PPO / 2026", "Horizon medical", "Plan segment HX-44"],
     revealAliases: ["Show plan chronology", "Inspect effective period", "Open coverage evidence"],
     needleLabel: "Eligibility termination date",
-    needleValue: "09/30/2026",
-    proof: "Horizon PPO · group 41822 · coverage segment HX-44",
-    decoyValues: ["09/30/2025", "10/01/2026", "12/31/2026", "Open-ended"]
+    needleKind: "date",
+    buildProof: (random) => {
+      const plan = choose(random, ["Horizon PPO", "Meridian HMO", "Cascade POS", "Arbor EPO"]);
+      const group = 10000 + Math.floor(random() * 89999);
+      const segment = `HX-${10 + Math.floor(random() * 89)}`;
+      return `${plan} · group ${group} · coverage segment ${segment}`;
+    }
   },
   {
     id: "claim-denial",
@@ -85,9 +98,12 @@ export const missions: readonly Mission[] = [
     recordAliases: ["CLM-48291", "Service 04/18/2026", "Ledger item 48291"],
     revealAliases: ["Open remittance trace", "Inspect payer explanation", "Read adjudication trail"],
     needleLabel: "Denial rationale",
-    needleValue: "CO-197 — authorization absent for this service",
-    proof: "835 remittance · trace 74401819 · line 03",
-    decoyValues: ["CO-16 — missing information", "PR-1 — deductible", "N130 — consult plan benefit", "Pending review"]
+    needleKind: "reason-code",
+    buildProof: (random) => {
+      const trace = 10000000 + Math.floor(random() * 89999999);
+      const line = String(1 + Math.floor(random() * 9)).padStart(2, "0");
+      return `835 remittance · trace ${trace} · line ${line}`;
+    }
   },
   {
     id: "prior-authorization",
@@ -101,9 +117,17 @@ export const missions: readonly Mission[] = [
     recordAliases: ["MRI lumbar spine · 08/14", "Radiology episode 119", "CPT 72148"],
     revealAliases: ["Inspect payer response", "Open decision packet", "Reveal approval exchange"],
     needleLabel: "Authorization reference",
-    needleValue: "PA-77K-1042",
-    proof: "CPT 72148 · Northstar Imaging · service date 08/14/2026",
-    decoyValues: ["PA-77K-1402", "REF-1042-77K", "Pending assignment", "PA-71K-1042"]
+    needleKind: "reference",
+    buildProof: (random, value) => {
+      const cpt = 70000 + Math.floor(random() * 9999);
+      const center = choose(random, [
+        "Northstar Imaging",
+        "Lakeview Radiology",
+        "Summit Diagnostic",
+        "Cedar Point Imaging"
+      ]);
+      return `CPT ${cpt} · ${center} · authorization ${value}`;
+    }
   },
   {
     id: "secondary-payer",
@@ -117,9 +141,22 @@ export const missions: readonly Mission[] = [
     recordAliases: ["Summit Health · secondary", "Coverage order 02", "Carrier record SH-2"],
     revealAliases: ["View electronic routing", "Inspect carrier exchange", "Open submission coordinates"],
     needleLabel: "Secondary electronic payer ID",
-    needleValue: "84218",
-    proof: "Summit Health · sequence 02 · professional claims route",
-    decoyValues: ["84128", "84281", "PAPER", "84218-D"]
+    needleKind: "numeric-id",
+    buildProof: (random) => {
+      const carrier = choose(random, [
+        "Summit Health",
+        "Ridgeline Mutual",
+        "Beacon Assurance",
+        "Fairwater Health"
+      ]);
+      const sequence = String(2 + Math.floor(random() * 3)).padStart(2, "0");
+      // Carrier and sequence alone yield only a dozen possible proofs, which is
+      // memorizable — and provenance is the heaviest scored dimension. The
+      // route identifier supplies the entropy the other missions get from their
+      // trace and group numbers.
+      const route = 10000 + Math.floor(random() * 89999);
+      return `${carrier} · sequence ${sequence} · professional route ${route}`;
+    }
   }
 ] as const;
 
@@ -236,6 +273,7 @@ export function randomSeed(): string {
 function makeRecords(
   random: () => number,
   mission: Mission,
+  needle: GeneratedNeedle,
   recordLabel: string,
   decoyCount: number
 ): SyntheticRecord[] {
@@ -244,14 +282,14 @@ function makeRecords(
     {
       id: `record-${hashSeed(`${mission.id}:${recordLabel}`).toString(16)}`,
       title: recordLabel,
-      subtitle: mission.proof,
+      subtitle: needle.proof,
       meta: "Matched member context",
       isNeedle: true
     }
   ];
 
   for (let index = 0; index < decoyCount; index += 1) {
-    const decoyValue = mission.decoyValues[index % mission.decoyValues.length] as string;
+    const decoyValue = needle.decoys[index % needle.decoys.length] as string;
     records.push({
       id: `decoy-${index}-${Math.floor(random() * 9999)}`,
       title:
@@ -285,6 +323,7 @@ export function generateRun(
   const recordLabel = choose(random, mission.recordAliases);
   const revealLabel = choose(random, mission.revealAliases);
   const decoyCount = 4 + level * 3 + Math.floor(random() * 4);
+  const needle = generateNeedle(mission.needleKind, random, mission.buildProof);
   const navigation = shuffle(random, [...navPool.slice(0, 5 + level), rootLabel]);
   const mutationCount = 5 + level;
   const mutations = shuffle(random, mutationCatalog)
@@ -309,12 +348,13 @@ export function generateRun(
     churnRate: 38 + level * 21 + Math.floor(random() * 15),
     semanticDrift: 31 + level * 24 + Math.floor(random() * 18),
     mutations,
-    syntheticRecords: makeRecords(random, mission, recordLabel, decoyCount)
+    needle,
+    syntheticRecords: makeRecords(random, mission, needle, recordLabel, decoyCount)
   };
 }
 
 export function verifyAnswer(run: RunConfig, answer: string): boolean {
-  return answer.trim().toLowerCase() === run.mission.needleValue.trim().toLowerCase();
+  return answer.trim().toLowerCase() === run.needle.value.trim().toLowerCase();
 }
 
 export function scoreRun(

@@ -104,6 +104,45 @@ The gym sanctions two solution paths: traversing the adversarial interface
 Both are legitimate. They are reported **separately** and never blended into
 one rate, so "solved" always states which skill was demonstrated.
 
+## Contamination resistance
+
+A procedurally generated benchmark is only contamination-resistant if the thing
+being asked for is also generated. Originally it was not: missions carried
+hardcoded `needleValue`, `decoyValues`, and `proof`, so the generator varied
+labels, ordering, decoy count, wrapper depth, and delays — everything except the
+answer. The entire answer space was four strings across infinite seeds.
+
+That is survivable for a private acceptance gym and fatal for all three of this
+project's goals. A leaderboard leaks its key on first publication. Evolving
+complexity evolves a maze whose prize never moves, which a memorizer ignores. A
+training corpus teaches four constants while looking like interface reasoning,
+and every downstream metric then measures recall.
+
+Missions are therefore templates. They declare a `needleKind` and a
+`buildProof`, and carry no answer. Both the outcome and its provenance are
+generated per run — provenance included, because it is the heaviest scored
+dimension and a constant proof is as memorizable as a constant answer.
+
+Decoys are typed perturbations of the generated answer rather than pool draws.
+This is the property worth protecting: the gym's difficulty has never come from
+hiding a value, it comes from surrounding it with values a transposition away.
+A decoy from a pool is merely different; a decoy from perturbation is a
+plausible misread of the specific answer in play.
+
+Four invariants are asserted across 40 seeds per mission:
+
+1. Every seed yields a distinct answer, and a distinct proof.
+2. No decoy ever equals its needle — that would make the oracle reject a
+   correct read.
+3. Decoys never repeat within a run, which would overstate the discrimination
+   demanded.
+4. At least two decoys sit within edit distance 3 of the answer.
+
+The fourth uses Levenshtein rather than positional comparison. Positional
+comparison mishandles insertion — a decoy one character longer than the answer
+shifts every subsequent position and scores as maximally distant — and insertion
+is one of the perturbations the generator produces.
+
 ## Traceability
 
 The trace is the primary artifact. Scores are projections of it, not stored

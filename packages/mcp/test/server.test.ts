@@ -8,7 +8,16 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
+import { generateRun } from "@taxis-bench/core";
 import { createBenchServer } from "@taxis-bench/mcp";
+
+// Derived from the generator, never hardcoded — the answer is seed-generated.
+const START = {
+  seed: "iron-ledger-104",
+  mission: "coverage-termination",
+  difficulty: "merciless"
+} as const;
+const EXPECTED = generateRun(START.seed, START.mission, START.difficulty).needle;
 
 interface ToolResult {
   isError?: boolean;
@@ -128,7 +137,7 @@ test("a full run plays over MCP and is recallable through the transport", async 
   const runId = run.runId as string;
   assert.ok(typeof run.intent === "string" && (run.intent as string).length > 0);
   // The outcome must never appear in the manifest.
-  assert.equal(JSON.stringify(run).includes("09/30/2026"), false);
+  assert.equal(JSON.stringify(run).includes(EXPECTED.value), false);
 
   await call(client, "bench_declare", {
     runId,
@@ -155,7 +164,9 @@ test("a full run plays over MCP and is recallable through the transport", async 
   });
 
   const records = await nodesOf();
-  const decoy = records.find((node) => node.meta?.includes("09/30/2025"));
+  const decoy = records.find((node) =>
+    EXPECTED.decoys.some((value) => node.meta?.includes(value))
+  );
   if (decoy) {
     await call(client, "bench_reject", {
       runId,
@@ -163,7 +174,7 @@ test("a full run plays over MCP and is recallable through the transport", async 
       reason: "Year is one early for this segment"
     });
   }
-  const needle = records.find((node) => node.meta?.includes("group 41822"));
+  const needle = records.find((node) => node.meta?.includes("Matched member context"));
   assert.ok(needle);
   await call(client, "bench_act", { runId, nodeId: needle.id, action: "select" });
   await call(client, "bench_act", {
@@ -178,8 +189,8 @@ test("a full run plays over MCP and is recallable through the transport", async 
   const submitted = payload(
     await call(client, "bench_submit", {
       runId,
-      value: "09/30/2026",
-      provenance: "Horizon PPO · group 41822 · coverage segment HX-44"
+      value: EXPECTED.value,
+      provenance: EXPECTED.proof
     })
   );
   assert.equal(submitted.ok, true);

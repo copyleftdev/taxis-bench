@@ -26,6 +26,12 @@ export {
 } from "./entropy.js";
 
 export {
+  generateNeedle,
+  type GeneratedNeedle,
+  type NeedleKind
+} from "./needle.js";
+
+export {
   scoreRun,
   baselineFor,
   REJECTION_SATURATION,
