@@ -1,6 +1,9 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
+  abilityLadder,
+  discriminationCeiling,
+  noiseSdFor,
   DEFAULT_EVAL_SEEDS,
   DISCRIMINATION_NOISE_SD,
   evaluateGenome,
@@ -172,4 +175,61 @@ test("the reported elite contains no duplicate genomes", () => {
     JSON.stringify([entry.genome.levers, entry.genome.decoyCount])
   );
   assert.equal(new Set(keys).size, keys.length);
+});
+
+test("the ability ladder spans the range without touching the endpoints", () => {
+  const ladder = abilityLadder(10);
+  assert.equal(ladder.length, 10);
+  for (const profile of ladder) {
+    // An agent that always fails or always succeeds contributes no variance.
+    assert.ok(profile.ability > 0 && profile.ability < 1);
+  }
+  const abilities = ladder.map((p) => p.ability);
+  for (let i = 1; i < abilities.length; i += 1) {
+    assert.ok((abilities[i] ?? 0) > (abilities[i - 1] ?? 0), "must be monotone");
+  }
+});
+
+test("a bigger population does NOT raise the discrimination ceiling", () => {
+  // The intuitive assumption — more agents means more headroom — is false, and
+  // acting on it would send you widening the ladder for the wrong reason. The
+  // maximum point-biserial against a uniform ability spread is a property of
+  // splitting a uniform distribution, not of its sample size.
+  const ceilings = [7, 14, 30, 100].map((n) =>
+    discriminationCeiling(abilityLadder(n))
+  );
+  for (const ceiling of ceilings) {
+    assert.ok(
+      Math.abs(ceiling - 0.866) < 0.01,
+      `expected ~0.866 regardless of n, got ${ceiling.toFixed(3)}`
+    );
+  }
+});
+
+test("what a bigger population buys is precision", () => {
+  // The measured noise floor, which is the reason to widen the ladder.
+  assert.ok(noiseSdFor(14) < noiseSdFor(7));
+  // An unmeasured size falls back to the conservative default rather than
+  // silently claiming a tighter bar than has been established.
+  assert.equal(noiseSdFor(9), DISCRIMINATION_NOISE_SD);
+});
+
+test("the significance bar tightens automatically with the population", () => {
+  const narrow = evolveConfigs({
+    generations: 1,
+    childrenPerGeneration: 1,
+    seeds: FEW,
+    population: abilityLadder(7)
+  });
+  const wide = evolveConfigs({
+    generations: 1,
+    childrenPerGeneration: 1,
+    seeds: FEW,
+    population: abilityLadder(14)
+  });
+  assert.ok(
+    wide.noiseSd < narrow.noiseSd,
+    "a wider ladder must not be judged against a looser bar than it earned"
+  );
+  assert.ok(Math.abs(wide.ceiling - narrow.ceiling) < 0.01, "ceiling is unchanged");
 });

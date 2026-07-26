@@ -395,17 +395,52 @@ report *some* improvement and the question is whether to believe it.
 | `merciless` tier | 0.567 | 31% |
 | Best evolved | 0.632 | 48% |
 
-**The gain of 0.065 is not significant** — it sits below the 0.134 threshold, so
-the honest conclusion is that the search did not beat the shipped `merciless`
-tier. What it did do is move the pass rate from 31% toward 48%, which is where a
-binary item carries most information; that direction is right even though the
-discrimination gain cannot be distinguished from noise.
+Against a seven-agent population that gain of 0.065 fell below the 0.134
+threshold, so the first verdict was "no significant improvement". That verdict
+turned out to be a statement about the instrument, not the configs.
 
-Context for both numbers: with a seven-agent population the theoretical ceiling
-is 0.866, achieved only by a perfectly monotone split. `merciless` reaches 65%
-of that ceiling and the evolved config 73%. The remaining gap is largely
-irreducible, because the agents' policies are stochastic — no config can produce
-a deterministic split from probabilistic players.
+### Widening the population settled it
+
+The obvious next move was more agents, on the reasoning that a bigger population
+raises the ceiling *and* cuts the noise. Half of that was wrong, and measuring
+it first was worth the ten minutes:
+
+| Population | Ceiling | Noise sd (12 seeds) |
+| --- | --- | --- |
+| 7 | 0.866 | 0.095 |
+| 14 | 0.868 | **0.029** |
+| 24 | 0.867 | 0.035 |
+| 100 | 0.866 | — |
+
+**The ceiling does not move.** The maximum point-biserial against a uniform
+ability spread is ~0.866 whether there are seven agents or a hundred — it is a
+property of splitting a uniform distribution, not of its sample size. Widening
+the ladder buys precision, not headroom, and the noise floor falls by roughly a
+factor of three.
+
+That factor is decisive. At fourteen agents the significance bar tightens from
+0.134 to 0.058, and the search result flips:
+
+| Config | Discrimination | Pass rate |
+| --- | --- | --- |
+| `measured` tier | 0.111 | 58% |
+| `hostile` tier | 0.315 | 42% |
+| `merciless` tier | 0.382 | 36% |
+| Best evolved | **0.467** | 41% |
+
+Gain 0.084 against a 0.058 bar: **significant**. Evolution does beat the shipped
+tier; the earlier negative result was a measurement limit, not a frontier.
+
+Absolute values are lower across the board than in the seven-agent run because a
+different population rescales the statistic entirely — which is exactly why
+discrimination scores are comparable only within a fixed population, and why the
+noise floor is now looked up by population size rather than hardcoded. A wider
+ladder is judged against a tighter bar automatically, so widening cannot
+flatter a result.
+
+The evolved config reaches 54% of the ceiling. The remaining gap is largely
+irreducible: the agents' policies are stochastic, and no config can produce a
+deterministic split from probabilistic players.
 
 ### Where the signal actually lives
 

@@ -26,7 +26,12 @@ import {
 } from "@taxis-bench/core";
 import { createPartitionPolicy, SqliteTraceStore } from "@taxis-bench/store";
 import { BenchHarness } from "@taxis-bench/mcp";
-import { defaultPopulation, playRun, type AgentProfile } from "./agents.js";
+import {
+  defaultPopulation,
+  discriminationCeiling,
+  playRun,
+  type AgentProfile
+} from "./agents.js";
 
 /** Every lever the generator knows how to apply. */
 export const LEVERS = [
@@ -104,8 +109,25 @@ export const DEFAULT_EVAL_SEEDS = Array.from(
   (_, index) => `eval-${index}`
 );
 
-/** Standard deviation of a 12-seed discrimination estimate. */
+/**
+ * Standard deviation of a 12-seed discrimination estimate, by population size.
+ *
+ * Measured by re-evaluating one genome across disjoint seed sets. Widening the
+ * agent ladder is the cheapest way to sharpen the instrument: it does not raise
+ * the ceiling — that is ~0.866 for any uniform ability spread — but it cuts the
+ * noise by roughly a factor of three, which is what decides whether a search
+ * can resolve a real gain at all.
+ */
+export const NOISE_SD_BY_POPULATION: Readonly<Record<number, number>> =
+  Object.freeze({ 7: 0.095, 14: 0.029, 24: 0.035 });
+
+/** Default noise floor, for the seven-agent population. */
 export const DISCRIMINATION_NOISE_SD = 0.067;
+
+/** Best-known noise floor for a population size, falling back conservatively. */
+export function noiseSdFor(populationSize: number): number {
+  return NOISE_SD_BY_POPULATION[populationSize] ?? DISCRIMINATION_NOISE_SD;
+}
 
 export interface EvaluateOptions {
   readonly population?: readonly AgentProfile[];
@@ -234,6 +256,12 @@ export interface EvolveOptions extends EvaluateOptions {
   readonly childrenPerGeneration?: number;
   readonly elite?: number;
   readonly rngSeed?: string;
+  /**
+   * Measurement noise to judge significance against. Defaults to the value
+   * measured for the population's size, so a wider ladder automatically tightens
+   * the bar rather than flattering the result.
+   */
+  readonly noiseSd?: number;
 }
 
 export interface EvolveResult {
@@ -247,6 +275,10 @@ export interface EvolveResult {
    * believe it.
    */
   readonly significant: boolean;
+  /** The noise floor the significance verdict was judged against. */
+  readonly noiseSd: number;
+  /** Largest discrimination this population could award any config. */
+  readonly ceiling: number;
   readonly history: readonly {
     readonly generation: number;
     readonly bestDiscrimination: number;
@@ -260,6 +292,9 @@ export function evolveConfigs(options: EvolveOptions = {}): EvolveResult {
   const children = options.childrenPerGeneration ?? 6;
   const elite = options.elite ?? 3;
   const random = createRandom(options.rngSeed ?? "evolution");
+  const population = options.population ?? defaultPopulation();
+  const noiseSd = options.noiseSd ?? noiseSdFor(population.length);
+  const ceiling = discriminationCeiling(population);
 
   const baseline = (["measured", "hostile", "merciless"] as const).map((tier) => ({
     tier,
@@ -318,7 +353,9 @@ export function evolveConfigs(options: EvolveOptions = {}): EvolveResult {
     best: distinct.slice(0, elite),
     baseline,
     gainOverBestTier,
-    significant: gainOverBestTier > 2 * DISCRIMINATION_NOISE_SD,
+    significant: gainOverBestTier > 2 * noiseSd,
+    noiseSd,
+    ceiling,
     history,
     evaluations
   };

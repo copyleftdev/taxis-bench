@@ -71,6 +71,35 @@ export function behaviourFor(ability: number): Behaviour {
   };
 }
 
+/**
+ * A ladder of `count` agents spanning the competence range.
+ *
+ * Population size buys precision, not headroom. It is tempting to assume a
+ * bigger ladder also raises the ceiling; measured, it does not — the maximum
+ * point-biserial against a uniform ability spread is ~0.866 whether there are
+ * seven agents or a hundred, because that constant is a property of splitting a
+ * uniform distribution, not of its sample size.
+ *
+ * What widening does buy is measurement noise. The standard deviation of a
+ * repeated discrimination estimate falls from 0.095 at seven agents to 0.029 at
+ * fourteen, which is the difference between a search that can resolve a real
+ * gain and one that cannot.
+ */
+export function abilityLadder(count: number): readonly AgentProfile[] {
+  const n = Math.max(2, Math.floor(count));
+  return Object.freeze(
+    Array.from({ length: n }, (_, index) => {
+      // Span (0,1) without touching the endpoints: an agent that always fails
+      // and one that always succeeds contribute no variance.
+      const ability = (index + 1) / (n + 1);
+      return {
+        handle: `ladder-${String(index).padStart(2, "0")}`,
+        ability: Number(ability.toFixed(4))
+      };
+    })
+  );
+}
+
 /** A spread of competence wide enough for a fit to separate. */
 export function defaultPopulation(): readonly AgentProfile[] {
   return Object.freeze([
@@ -82,6 +111,41 @@ export function defaultPopulation(): readonly AgentProfile[] {
     { handle: "expert", ability: 0.8 },
     { handle: "exemplary", ability: 0.95 }
   ]);
+}
+
+/**
+ * The largest discrimination any config could achieve against this population.
+ *
+ * A binary outcome cannot correlate perfectly with a continuous ability, so the
+ * bound is the best monotone split rather than 1. Reporting a discrimination
+ * score without this number invites reading 0.63 as "63% of possible", which it
+ * is not.
+ */
+export function discriminationCeiling(
+  population: readonly AgentProfile[]
+): number {
+  const abilities = population.map((profile) => profile.ability);
+  const mean = (values: readonly number[]) =>
+    values.reduce((sum, value) => sum + value, 0) / values.length;
+  let best = 0;
+  for (let split = 1; split < abilities.length; split += 1) {
+    const outcomes = abilities.map((_, index) => (index >= split ? 1 : 0));
+    const ma = mean(abilities);
+    const mb = mean(outcomes);
+    let num = 0;
+    let da = 0;
+    let db = 0;
+    for (let index = 0; index < abilities.length; index += 1) {
+      const x = (abilities[index] ?? 0) - ma;
+      const y = (outcomes[index] ?? 0) - mb;
+      num += x * y;
+      da += x * x;
+      db += y * y;
+    }
+    const r = da === 0 || db === 0 ? 0 : num / Math.sqrt(da * db);
+    if (r > best) best = r;
+  }
+  return best;
 }
 
 export interface PlayInput {

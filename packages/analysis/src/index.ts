@@ -4,8 +4,10 @@
  * Scripted agent populations and the psychometrics that read their traces.
  */
 export {
+  abilityLadder,
   behaviourFor,
   defaultPopulation,
+  discriminationCeiling,
   playRun,
   type AgentProfile,
   type PlayInput
@@ -32,6 +34,8 @@ export {
   LEVERS,
   DEFAULT_EVAL_SEEDS,
   DISCRIMINATION_NOISE_SD,
+  NOISE_SD_BY_POPULATION,
+  noiseSdFor,
   type EvaluateOptions,
   type EvaluatedGenome,
   type EvolveOptions,
