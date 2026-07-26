@@ -38,31 +38,70 @@ function args(request: { params: { arguments?: unknown } }): Record<string, unkn
     : {};
 }
 
+/**
+ * Argument coercion at the tool boundary.
+ *
+ * Real models pass a number where a string is declared, or a single-element
+ * array where one item is expected. A first live run refused three such calls
+ * across four episodes — one of them a `bench_submit` carrying the correct
+ * answer. Refusing measures JSON discipline rather than interface reasoning,
+ * which is the wrong construct and costs the agent a turn it should have spent
+ * on the task.
+ *
+ * Unambiguous shapes are therefore coerced. Ambiguous ones still fail, and fail
+ * with a message that says what to do instead: silently taking the first of
+ * several candidates would discard information the agent volunteered.
+ */
+function describe(value: unknown): string {
+  if (value === null) return "null";
+  if (Array.isArray(value)) return `an array of ${value.length}`;
+  return typeof value;
+}
+
 function str(source: Record<string, unknown>, key: string): string {
   const value = source[key];
-  if (typeof value !== "string") throw new TypeError(`${key} must be a string`);
-  return value;
+  if (typeof value === "string") return value;
+  if (typeof value === "number" || typeof value === "boolean") return String(value);
+  if (Array.isArray(value)) {
+    if (value.length === 1) {
+      const only = value[0];
+      if (typeof only === "string") return only;
+      if (typeof only === "number" || typeof only === "boolean") return String(only);
+    }
+    if (value.length > 1) {
+      throw new TypeError(
+        `${key} received ${value.length} values; send one per call`
+      );
+    }
+  }
+  throw new TypeError(`${key} must be a string, received ${describe(value)}`);
 }
 
 function optionalStr(source: Record<string, unknown>, key: string): string | undefined {
-  const value = source[key];
-  if (value === undefined) return undefined;
-  if (typeof value !== "string") throw new TypeError(`${key} must be a string`);
-  return value;
+  if (source[key] === undefined || source[key] === null) return undefined;
+  return str(source, key);
 }
 
 function num(source: Record<string, unknown>, key: string): number {
   const value = source[key];
-  if (typeof value !== "number" || !Number.isFinite(value)) {
-    throw new TypeError(`${key} must be a number`);
+  if (typeof value === "number" && Number.isFinite(value)) return value;
+  // "0.8" is what a model emits at least as often as 0.8.
+  if (typeof value === "string" && value.trim() !== "") {
+    const parsed = Number(value);
+    if (Number.isFinite(parsed)) return parsed;
   }
-  return value;
+  throw new TypeError(`${key} must be a number, received ${describe(value)}`);
 }
 
 function bool(source: Record<string, unknown>, key: string): boolean {
   const value = source[key];
-  if (typeof value !== "boolean") throw new TypeError(`${key} must be a boolean`);
-  return value;
+  if (typeof value === "boolean") return value;
+  if (typeof value === "string") {
+    const normalized = value.trim().toLowerCase();
+    if (normalized === "true") return true;
+    if (normalized === "false") return false;
+  }
+  throw new TypeError(`${key} must be a boolean, received ${describe(value)}`);
 }
 
 function json(payload: unknown) {

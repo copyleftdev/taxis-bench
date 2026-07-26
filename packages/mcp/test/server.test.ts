@@ -9,7 +9,13 @@ import assert from "node:assert/strict";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { generateRun } from "@taxis-bench/core";
-import { createBenchServer } from "@taxis-bench/mcp";
+import { benchTools, createBenchServer } from "@taxis-bench/mcp";
+
+function benchToolNamed(name: string) {
+  const tool = benchTools.find((entry) => entry.name === name);
+  if (!tool) throw new Error(`no tool ${name}`);
+  return tool;
+}
 
 // Derived from the generator, never hardcoded — the answer is seed-generated.
 const START = {
@@ -262,4 +268,99 @@ test("tool dispatch itself is traced over the transport", async () => {
   assert.ok(recalled.some((event) => event.kind === "tool.invoked"));
   await client.close();
   store.close();
+});
+
+test("tool arguments coerce the shapes real models actually send", async () => {
+  // A first live run refused three calls across four episodes on type variance
+  // alone, one of them a bench_submit carrying the correct answer. Refusing
+  // measures JSON discipline rather than interface reasoning.
+  const { client, store } = await connectedClient();
+  const onboarded = payload(
+    await call(client, "bench_onboard", {
+      handle: "coercion",
+      owner: "o",
+      provenance: "self-declared"
+    })
+  );
+  await call(client, "bench_connect", {
+    agentId: onboarded.agentId,
+    token: onboarded.token
+  });
+  const run = payload(await call(client, "bench_start", { ...START }));
+  const runId = run.runId as string;
+
+  // A confidence sent as a string, which models emit constantly.
+  const declared = await call(client, "bench_declare", {
+    runId,
+    hypothesis: "the control aliases eligibility",
+    confidence: "0.8"
+  });
+  assert.notEqual(declared.isError, true, "a numeric string must be accepted");
+
+  // heldUp sent as a string.
+  const settled = await call(client, "bench_settle", {
+    runId,
+    index: 1,
+    heldUp: "true"
+  });
+  assert.notEqual(settled.isError, true);
+
+  // A single-element array where one string was expected.
+  const rejected = await call(client, "bench_reject", {
+    runId,
+    candidate: ["Plan segment HX-11"],
+    reason: "wrong segment"
+  });
+  assert.notEqual(rejected.isError, true, "a single-element array is unambiguous");
+
+  await client.close();
+  store.close();
+});
+
+test("ambiguous arguments still fail, and say what to do instead", async () => {
+  // Silently taking the first of several candidates would discard information
+  // the agent volunteered, which is worse than refusing.
+  const { client, store } = await connectedClient();
+  const onboarded = payload(
+    await call(client, "bench_onboard", {
+      handle: "ambiguous",
+      owner: "o",
+      provenance: "self-declared"
+    })
+  );
+  await call(client, "bench_connect", {
+    agentId: onboarded.agentId,
+    token: onboarded.token
+  });
+  const run = payload(await call(client, "bench_start", { ...START }));
+
+  const many = await call(client, "bench_reject", {
+    runId: run.runId,
+    candidate: ["one", "two", "three"],
+    reason: "several at once"
+  });
+  assert.equal(many.isError, true);
+  assert.match(many.content[0]!.text, /one per call/i);
+
+  const nonsense = await call(client, "bench_declare", {
+    runId: run.runId,
+    hypothesis: "x",
+    confidence: "not a number"
+  });
+  assert.equal(nonsense.isError, true);
+  assert.match(nonsense.content[0]!.text, /received string/i);
+
+  await client.close();
+  store.close();
+});
+
+test("bench_reject tells the model its credit saturates", () => {
+  // Sonnet spent five calls on rejections and never submitted. The scoring
+  // already saturated at three; the description did not say so, so the model
+  // had no way to know further ones were worthless.
+  const reject = benchToolNamed("bench_reject");
+  assert.match(reject.description, /saturat/i);
+  assert.match(reject.description, /three/i);
+  const submit = benchToolNamed("bench_submit");
+  assert.match(submit.description, /required to finish/i);
 });

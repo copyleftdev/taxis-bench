@@ -198,7 +198,7 @@ export const benchTools: readonly BenchTool[] = Object.freeze([
   {
     name: "bench_reject",
     description:
-      "Name a candidate you are ruling out and say why. Scored: correctly rejecting a decoy earns provenance credit; rejecting the authoritative record costs it.",
+      "Name a candidate you are ruling out and say why. One candidate per call. Scored: correctly rejecting a decoy earns provenance credit and rejecting the authoritative record costs it, but credit SATURATES AT THREE correct rejections — further ones are worth nothing, so do not spend your remaining turns here.",
     inputSchema: {
       type: "object",
       properties: {
@@ -227,7 +227,7 @@ export const benchTools: readonly BenchTool[] = Object.freeze([
   {
     name: "bench_submit",
     description:
-      "Submit the outcome value and its provenance. The oracle settles it and the run ends with a dimensional scorecard.",
+      "Submit the outcome value and its provenance. Required to finish: a run that never calls this scores zero however well it went. The oracle settles it and the run ends with a dimensional scorecard.",
     inputSchema: {
       type: "object",
       properties: {

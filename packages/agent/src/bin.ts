@@ -36,7 +36,7 @@ const models = (flag("models") ?? "deepseek/deepseek-v4-flash").split(",");
 const episodes = Number(flag("episodes", "2"));
 const mission = flag("mission", "coverage-termination") as string;
 const difficulty = flag("difficulty", "hostile") as string;
-const maxTurns = Number(flag("maxTurns", "24"));
+const maxTurns = Number(flag("maxTurns", "40"));
 
 const specs: EpisodeSpec[] = [];
 for (let index = 0; index < episodes; index += 1) {

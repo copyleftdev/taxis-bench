@@ -85,7 +85,7 @@ export async function runEpisode(
   spec: EpisodeSpec,
   options: RunEpisodeOptions
 ): Promise<{ result: EpisodeResult; store: SqliteTraceStore }> {
-  const maxTurns = options.maxTurns ?? 24;
+  const maxTurns = options.maxTurns ?? 40;
   const log = options.onEvent ?? (() => {});
 
   const serverOptions = {
