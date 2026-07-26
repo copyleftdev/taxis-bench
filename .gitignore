@@ -8,3 +8,8 @@ dist/
 test-results/
 playwright-report/
 .DS_Store
+
+# live-run trace stores
+*.db
+*.db-wal
+*.db-shm

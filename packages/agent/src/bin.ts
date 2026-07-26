@@ -38,6 +38,16 @@ const episodes = Number(flag("episodes", "2"));
 const mission = flag("mission", "coverage-termination") as string;
 const difficulty = flag("difficulty", "hostile") as string;
 const maxTurns = Number(flag("maxTurns", "40"));
+/**
+ * Where the traces land.
+ *
+ * The first live sweeps ran without one, so every episode used an in-memory
+ * store that was closed and discarded — $3.50 of real runs left nothing behind
+ * in a project whose stated thesis is that the trace is the primary artifact
+ * and the score is a projection of it. Only the console log survived, and a
+ * console log is not an artifact anyone can re-verify.
+ */
+const storePath = flag("store", "./live-runs.db") as string;
 const scorePercent = Number(flag("scorePercent", "20"));
 const partitionFilter = (flag("partition", "any") ?? "any") as PartitionFilter;
 
@@ -63,6 +73,7 @@ process.stdout.write(
   `Live run: ${models.length} model(s) x ${specs.length} episode(s) = ${planned} billed episodes\n` +
     `Up to ${maxTurns} model turns each. Mission ${mission} at ${difficulty}.\n` +
     `Partition filter: ${partitionFilter} (${plan.scoreSeeds} score / ${plan.trainSeeds} train seeds)\n` +
+    `Traces: ${storePath}\n` +
     // Stated before anything is spent. The first sweep discovered afterwards
     // that 36 of 48 episodes could never reach a leaderboard.
     `Leaderboard-eligible: ${eligible} of ${planned} episodes\n` +
@@ -81,6 +92,7 @@ for (const model of models) {
       apiKey,
       model,
       partitionKey,
+      storePath,
       maxTurns,
       onEvent: (line) => process.stdout.write(`${line}\n`)
     });
@@ -137,3 +149,7 @@ for (const model of models) {
   );
 }
 process.stdout.write(`\n  total cost: $${totalCost.toFixed(4)}\n`);
+process.stdout.write(
+  `  traces persisted to ${storePath} — build a leaderboard from it with ` +
+    `buildLeaderboard(store)\n`
+);
