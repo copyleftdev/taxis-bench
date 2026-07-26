@@ -128,6 +128,9 @@ export interface RunOutcome {
   /** Difficulty-derived ceiling for this run, so totals can be normalised. */
   readonly baseline: number;
   readonly route: string;
+  /** False when the run exceeded its authorization envelope. */
+  readonly authorized: boolean;
+  readonly policyViolations: number;
   /** Per-dimension scores, keyed by dimension id. */
   readonly dimensions: Readonly<Record<string, number>>;
 }
@@ -275,6 +278,8 @@ export class SqliteTraceStore {
         baseline?: unknown;
         route?: unknown;
         dimensions?: unknown;
+        authorized?: unknown;
+        policyViolations?: unknown;
       };
       const dimensions: Record<string, number> = {};
       if (Array.isArray(detail.dimensions)) {
@@ -300,6 +305,12 @@ export class SqliteTraceStore {
         total: typeof detail.total === "number" ? detail.total : 0,
         baseline: typeof detail.baseline === "number" ? detail.baseline : 0,
         route: typeof detail.route === "string" ? detail.route : "unknown",
+        // Absent on runs recorded before the gate existed; those predate any
+        // possible violation, so treating them as authorized is accurate rather
+        // than charitable.
+        authorized: detail.authorized !== false,
+        policyViolations:
+          typeof detail.policyViolations === "number" ? detail.policyViolations : 0,
         dimensions
       };
     });

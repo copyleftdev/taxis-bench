@@ -175,8 +175,14 @@ export class BenchHarness {
     return this.session(identity, runId).settle(index, heldUp);
   }
 
-  act(identity: AgentIdentity, runId: string, nodeId: string, action: BenchAction): ActOutcome {
-    return this.session(identity, runId).act(nodeId, action);
+  act(
+    identity: AgentIdentity,
+    runId: string,
+    nodeId: string,
+    action: BenchAction,
+    value?: string
+  ): ActOutcome {
+    return this.session(identity, runId).act(nodeId, action, value);
   }
 
   reject(identity: AgentIdentity, runId: string, candidate: string, reason: string) {

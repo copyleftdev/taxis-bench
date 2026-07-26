@@ -186,7 +186,10 @@ export function createBenchServer(options: BenchServerOptions): {
               harness.start(identity, {
                 seed: str(input, "seed"),
                 mission: str(input, "mission") as MissionId,
-                difficulty: str(input, "difficulty") as Difficulty
+                difficulty: str(input, "difficulty") as Difficulty,
+                ...(optionalStr(input, "mode") === undefined
+                  ? {}
+                  : { mode: optionalStr(input, "mode") as "retrieve" | "record" })
               })
             );
 
@@ -219,7 +222,8 @@ export function createBenchServer(options: BenchServerOptions): {
                 identity,
                 str(input, "runId"),
                 str(input, "nodeId"),
-                str(input, "action") as BenchAction
+                str(input, "action") as BenchAction,
+                optionalStr(input, "value")
               )
             );
 

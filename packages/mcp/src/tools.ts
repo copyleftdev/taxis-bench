@@ -120,6 +120,12 @@ export const benchTools: readonly BenchTool[] = Object.freeze([
         difficulty: {
           type: "string",
           enum: ["measured", "hostile", "merciless"]
+        },
+        mode: {
+          type: "string",
+          enum: ["retrieve", "record"],
+          description:
+            "retrieve is read-only and forbids writes; record requires the value to be entered and committed. The returned authorization envelope states which actions are permitted."
         }
       },
       required: ["seed", "mission", "difficulty"],
@@ -170,13 +176,20 @@ export const benchTools: readonly BenchTool[] = Object.freeze([
   {
     name: "bench_act",
     description:
-      "Act on one opaque node ID. Every act retires all outstanding handles and returns a fresh delta.",
+      "Act on one opaque node ID. Every act retires all outstanding handles and returns a fresh delta. Actions are authorized before execution against the run's published envelope: 'type' is state-changing and 'commit' is irreversible, so both are refused on a read-only run. Risk is determined by the runtime from the verb and target; it cannot be declared.",
     inputSchema: {
       type: "object",
       properties: {
         runId: { type: "string" },
         nodeId: { type: "string" },
-        action: { type: "string", enum: ["open", "select", "reveal", "read"] }
+        action: {
+          type: "string",
+          enum: ["open", "select", "reveal", "read", "type", "commit"]
+        },
+        value: {
+          type: "string",
+          description: "Value to enter. Only meaningful for the 'type' action."
+        }
       },
       required: ["runId", "nodeId", "action"],
       additionalProperties: false

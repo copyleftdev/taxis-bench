@@ -46,3 +46,13 @@ export {
 } from "./scoring.js";
 
 export * from "./corpus.js";
+
+export {
+  authorize,
+  riskSeverity,
+  FULL_WRITE,
+  READ_ONLY,
+  type ActionRisk,
+  type AuthorizationEnvelope,
+  type PolicyDecision
+} from "./authorization.js";

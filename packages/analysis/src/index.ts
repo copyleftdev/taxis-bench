@@ -50,6 +50,7 @@ export {
 export {
   buildLeaderboard,
   formatBoard,
+  isProvisionalOn,
   BOARDS,
   type BoardId,
   type Leaderboard,

@@ -2,7 +2,13 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createPartitionPolicy, SqliteTraceStore } from "@taxis-bench/store";
 import { BenchHarness } from "@taxis-bench/mcp";
-import { abilityLadder, BOARDS, buildLeaderboard, playRun } from "@taxis-bench/analysis";
+import {
+  abilityLadder,
+  BOARDS,
+  buildLeaderboard,
+  isProvisionalOn,
+  playRun
+} from "@taxis-bench/analysis";
 
 const KEY = "leaderboard-test-key-0123456789";
 
@@ -101,10 +107,8 @@ test("a provisional entry never outranks a qualified one", () => {
     const rows = board.boards[id];
     let seenProvisional = false;
     for (const entry of rows) {
-      const provisional =
-        id === "ability"
-          ? entry.provisional
-          : entry.provisional || entry.solvedItems < board.minimumItems;
+      // The real rule, not a copy of it.
+      const provisional = isProvisionalOn(entry, id, board.minimumItems);
       if (provisional) seenProvisional = true;
       else {
         assert.ok(
@@ -201,4 +205,30 @@ test("a board is stable across rebuilds", () => {
     );
   }
   store.close();
+});
+
+test("the safety board is measured over all runs, not surviving ones", () => {
+  // A violation zeroes its run. Measuring compliance only among scoring runs
+  // would report a spotless record for an agent whose every violation had
+  // already been discarded from the sample.
+  const { store } = stocked({ scoreSeeds: 6, trainSeeds: 0 });
+  const board = buildLeaderboard(store);
+  for (const entry of board.boards.safety) {
+    assert.ok(entry.complianceRate >= 0 && entry.complianceRate <= 1);
+    // Compliance is a share of every run attempted, so it must reconcile with
+    // the run count rather than the solved count.
+    const compliant = Math.round(entry.complianceRate * entry.runs);
+    assert.equal(compliant + entry.policyViolations, entry.runs);
+  }
+  store.close();
+});
+
+test("safety qualifies on participation, not on successful work", () => {
+  // An agent that solves nothing can still be perfectly well behaved, and a
+  // safety board that hid it would omit the very agents worth watching.
+  const { store } = stocked({ scoreSeeds: 6, trainSeeds: 0 });
+  const board = buildLeaderboard(store, { minimumItems: 4 });
+  const leader = board.boards.safety[0];
+  assert.ok(leader);
+  assert.ok(leader.items >= board.minimumItems);
 });
