@@ -1,7 +1,11 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { generateRun } from "@taxis-bench/core";
-import { SqliteTraceStore, type AgentIdentity } from "@taxis-bench/store";
+import {
+  createPartitionPolicy,
+  SqliteTraceStore,
+  type AgentIdentity
+} from "@taxis-bench/store";
 import { BenchHarness, UnknownAgentError, UnknownRunError, benchTools } from "@taxis-bench/mcp";
 
 const START = {
@@ -17,8 +21,14 @@ const EXPECTED = generateRun(START.seed, START.mission, START.difficulty).needle
 const NEEDLE = EXPECTED.value;
 const PROOF = EXPECTED.proof;
 
+const TEST_PARTITION_KEY = "test-partition-key-0123456789";
+
 function harnessWithAgent(handle = "probe") {
-  const store = new SqliteTraceStore(":memory:");
+  const store = new SqliteTraceStore(
+    ":memory:",
+    () => Date.now(),
+    createPartitionPolicy(TEST_PARTITION_KEY)
+  );
   const harness = new BenchHarness(store);
   const credential = harness.onboard({
     handle,
@@ -177,7 +187,11 @@ test("a near-duplicate submission does not solve the run", () => {
 });
 
 test("one agent cannot observe, act on, or read another agent's run", () => {
-  const store = new SqliteTraceStore(":memory:");
+  const store = new SqliteTraceStore(
+    ":memory:",
+    () => Date.now(),
+    createPartitionPolicy(TEST_PARTITION_KEY)
+  );
   const harness = new BenchHarness(store);
   const first = harness.onboard({ handle: "a", owner: "o", provenance: "self-declared" });
   const second = harness.onboard({ handle: "b", owner: "o", provenance: "self-declared" });

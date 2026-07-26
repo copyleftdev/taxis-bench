@@ -18,7 +18,11 @@ import {
   ListToolsRequestSchema
 } from "@modelcontextprotocol/sdk/types.js";
 import type { Difficulty, MissionId } from "@taxis-bench/core";
-import { SqliteTraceStore, type AgentIdentity } from "@taxis-bench/store";
+import {
+  createPartitionPolicy,
+  SqliteTraceStore,
+  type AgentIdentity
+} from "@taxis-bench/store";
 import { BenchHarness } from "./harness.js";
 import { benchTools } from "./tools.js";
 import type { BenchAction } from "./driver.js";
@@ -66,15 +70,32 @@ function json(payload: unknown) {
 }
 
 export interface BenchServerOptions {
+  /**
+   * Secret that determines which seeds are held out for scoring. Required, not
+   * optional: a server that starts without one would have to either refuse
+   * every run or invent a split, and an invented split silently reassigns seeds
+   * between processes — which is the contamination this exists to prevent.
+   */
+  readonly partitionKey: string;
+  /** Share of the seed space reserved for scoring. Defaults to 20%. */
+  readonly scorePercent?: number;
   /** SQLite location. Defaults to an in-memory store, which keeps no history. */
   readonly storePath?: string;
 }
 
-export function createBenchServer(options: BenchServerOptions = {}): {
+export function createBenchServer(options: BenchServerOptions): {
   server: Server;
   store: SqliteTraceStore;
 } {
-  const store = new SqliteTraceStore(options.storePath ?? ":memory:");
+  const policy = createPartitionPolicy(
+    options.partitionKey,
+    options.scorePercent ?? 20
+  );
+  const store = new SqliteTraceStore(
+    options.storePath ?? ":memory:",
+    () => Date.now(),
+    policy
+  );
   const harness = new BenchHarness(store);
   let connected: AgentIdentity | null = null;
 
@@ -249,7 +270,7 @@ export function createBenchServer(options: BenchServerOptions = {}): {
   return { server, store };
 }
 
-export async function startStdioServer(options: BenchServerOptions = {}): Promise<void> {
+export async function startStdioServer(options: BenchServerOptions): Promise<void> {
   const { server } = createBenchServer(options);
   await server.connect(new StdioServerTransport());
 }

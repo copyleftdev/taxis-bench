@@ -16,6 +16,7 @@ import {
   type TraceEvent,
   type TraceEventInput
 } from "./events.js";
+import { type Partition, type PartitionPolicy } from "./partition.js";
 import {
   hashToken,
   newAgentId,
@@ -107,17 +108,139 @@ function toEvent(row: Row): TraceEvent {
   };
 }
 
+export interface OpenRunInput {
+  readonly runId: string;
+  readonly agentId: string;
+  readonly seed: string;
+  readonly mission: string;
+  readonly difficulty: string;
+}
+
+export interface TrainingExport {
+  readonly records: readonly TraceEvent[];
+  /** Runs contributing to this export. */
+  readonly trainRuns: number;
+  /** Scored runs deliberately withheld. Reported so an export can prove what it
+   * refused rather than merely claiming it. */
+  readonly withheldScoreRuns: number;
+}
+
 export class SqliteTraceStore {
   private readonly db: DatabaseSync;
 
   constructor(
     location = ":memory:",
-    private readonly now: () => number = () => Date.now()
+    private readonly now: () => number = () => Date.now(),
+    private readonly partition?: PartitionPolicy
   ) {
     this.db = new DatabaseSync(location);
     this.db.exec("PRAGMA journal_mode = WAL");
     this.db.exec("PRAGMA foreign_keys = ON");
     this.migrate();
+    if (this.partition) this.pinPartitionKey(this.partition);
+  }
+
+  /**
+   * Records the partition key's fingerprint on first use and refuses to open
+   * under a different one. Rotating the key would reassign seeds already used
+   * on one side to the other, retroactively contaminating every export and
+   * every score taken under the old key.
+   */
+  private pinPartitionKey(policy: PartitionPolicy): void {
+    const existing = this.db
+      .prepare("SELECT value FROM store_meta WHERE key = 'partition_key_fingerprint'")
+      .get() as Row | undefined;
+    if (!existing) {
+      const insert = this.db.prepare(
+        "INSERT INTO store_meta (key, value) VALUES (?, ?)"
+      );
+      insert.run("partition_key_fingerprint", policy.keyFingerprint);
+      insert.run("score_percent", String(policy.scorePercent));
+      return;
+    }
+    const pinned = text(existing, "value");
+    if (pinned !== policy.keyFingerprint) {
+      throw new Error(
+        "Partition key does not match the one this store was created with. " +
+          "Rotating it would reassign seeds between train and score and " +
+          "retroactively contaminate every export taken under the old key."
+      );
+    }
+  }
+
+  /** Which side of the split a seed falls on. */
+  partitionOf(seed: string): Partition {
+    if (!this.partition) {
+      throw new Error("This store was opened without a partition policy");
+    }
+    return this.partition.partitionOf(seed);
+  }
+
+  /**
+   * Register a run and return its partition. Called once at run start so the
+   * assignment is fixed before any event is written.
+   */
+  openRun(input: OpenRunInput): Partition {
+    const partition = this.partitionOf(input.seed);
+    this.db
+      .prepare(
+        `INSERT INTO runs
+           (run_id, agent_id, seed, mission, difficulty, partition, started_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?)`
+      )
+      .run(
+        input.runId,
+        input.agentId,
+        input.seed,
+        input.mission,
+        input.difficulty,
+        partition,
+        this.now()
+      );
+    return partition;
+  }
+
+  /**
+   * Events eligible for training, and proof of what was withheld.
+   *
+   * Fail-closed by construction: this is an INNER JOIN requiring
+   * `partition = 'train'`, so a score run, a run with no registration, and
+   * every identity event (which belongs to no run, and carries handles and
+   * owners) are all excluded because they cannot satisfy the join — not because
+   * a filter remembered to exclude them.
+   */
+  exportTrainingCorpus(limit = 10_000): TrainingExport {
+    const rows = this.db
+      .prepare(
+        `SELECT e.* FROM events e
+           JOIN runs r ON r.run_id = e.run_id
+          WHERE r.partition = 'train'
+          ORDER BY e.agent_id, e.seq
+          LIMIT ?`
+      )
+      .all(Math.max(1, limit)) as Row[];
+    const counts = this.db
+      .prepare("SELECT partition, COUNT(*) AS n FROM runs GROUP BY partition")
+      .all() as Row[];
+    let trainRuns = 0;
+    let withheldScoreRuns = 0;
+    for (const row of counts) {
+      if (text(row, "partition") === "train") trainRuns = integer(row, "n");
+      else withheldScoreRuns = integer(row, "n");
+    }
+    return {
+      records: rows.map(toEvent),
+      trainRuns,
+      withheldScoreRuns
+    };
+  }
+
+  /** Runs eligible for the leaderboard. The mirror of the export guarantee. */
+  scoredRunIds(): readonly string[] {
+    const rows = this.db
+      .prepare("SELECT run_id FROM runs WHERE partition = 'score' ORDER BY started_at")
+      .all() as Row[];
+    return rows.map((row) => text(row, "run_id"));
   }
 
   private migrate(): void {
@@ -151,6 +274,27 @@ export class SqliteTraceStore {
     `);
     this.db.exec("CREATE INDEX IF NOT EXISTS events_by_run ON events (run_id, seq)");
     this.db.exec("CREATE INDEX IF NOT EXISTS events_by_agent ON events (agent_id, seq DESC)");
+    this.db.exec(`
+      CREATE TABLE IF NOT EXISTS store_meta (
+        key   TEXT PRIMARY KEY NOT NULL,
+        value TEXT NOT NULL
+      )
+    `);
+    // The single source of truth for which side of the split a run is on. A
+    // run's partition is fixed at registration and never updated, so it cannot
+    // drift between the score that used it and the export that would leak it.
+    this.db.exec(`
+      CREATE TABLE IF NOT EXISTS runs (
+        run_id     TEXT PRIMARY KEY NOT NULL,
+        agent_id   TEXT NOT NULL REFERENCES agents(agent_id),
+        seed       TEXT NOT NULL,
+        mission    TEXT NOT NULL,
+        difficulty TEXT NOT NULL,
+        partition  TEXT NOT NULL CHECK (partition IN ('train', 'score')),
+        started_at INTEGER NOT NULL
+      )
+    `);
+    this.db.exec("CREATE INDEX IF NOT EXISTS runs_by_partition ON runs (partition)");
   }
 
   registerAgent(input: RegisterAgentInput): AgentCredential {

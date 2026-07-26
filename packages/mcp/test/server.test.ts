@@ -25,7 +25,9 @@ interface ToolResult {
 }
 
 async function connectedClient() {
-  const { server, store } = createBenchServer();
+  const { server, store } = createBenchServer({
+    partitionKey: "test-partition-key-0123456789"
+  });
   const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
   const client = new Client({ name: "test-agent", version: "1.0.0" }, { capabilities: {} });
   await Promise.all([client.connect(clientTransport), server.connect(serverTransport)]);

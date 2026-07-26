@@ -172,6 +172,52 @@ whether it executed.
 dispatch and their failures after, so the trace records what the agent asked the
 harness to do and how the harness answered — not just what it did to the gym.
 
+## The train/score partition
+
+A benchmark that is also a training corpus has one failure mode that outranks
+the rest, and it fails silently: if scored seeds enter training, the leaderboard
+becomes a memorization test and nothing in the output looks wrong.
+
+The partition is therefore **derived, not registered**. Every seed belongs to
+exactly one side, determined by an HMAC of the seed under a store-wide key:
+
+- `train` — traces are exportable; runs never reach a board.
+- `score` — runs count for the leaderboard; traces are never exportable.
+
+Deriving rather than registering buys three things. There is no registry to
+drift or lose. The assignment is stable forever, so a seed cannot change sides
+between the run that scored it and the export that would have leaked it. And
+because the key is secret, an outside party cannot enumerate the held-out set
+and train on everything else — which a plain hash of the seed would permit.
+
+**The key is pinned.** Its fingerprint is written to the store on first use and
+a store opened under a different key refuses to open. Rotation would reassign
+seeds already used on one side to the other, retroactively contaminating every
+export and invalidating every score taken under the old key.
+
+**The export is fail-closed by construction.** `exportTrainingCorpus` is an
+inner join requiring `partition = 'train'`. Three categories are excluded
+because they cannot satisfy the join, not because a filter remembered them:
+
+| Excluded | Why it cannot join |
+| --- | --- |
+| Score-partition runs | partition is `'score'` |
+| Runs never registered | no row in `runs`, so no partition |
+| Identity events | belong to no run — so handles and owners cannot leak |
+
+That last one is a useful accident of the model: agent registration and
+connection events carry human-identifying fields and have no `runId`, so the
+same join that enforces the split also keeps operator identity out of any
+corpus.
+
+An export reports `trainRuns` and `withheldScoreRuns`, so it can prove what it
+refused rather than merely claim it.
+
+**The server fails closed too.** `TAXIS_BENCH_PARTITION_KEY` is required; the
+binary exits rather than start without one. Inventing a key per process would
+give each process its own split, so a seed scored by one run could be exported
+by the next.
+
 ## Identity
 
 Onboarding is a hard precondition, not a formality: every event is attributed,

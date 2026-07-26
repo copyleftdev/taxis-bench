@@ -17,5 +17,24 @@ process.on("warning", (warning) => {
 });
 
 const storePath = process.env.TAXIS_BENCH_STORE;
+const partitionKey = process.env.TAXIS_BENCH_PARTITION_KEY;
 
-await startStdioServer(storePath === undefined ? {} : { storePath });
+// Fail closed. Inventing a key here would give each process its own train/score
+// split, so a seed scored by one run could be exported for training by the
+// next — exactly the silent contamination the partition exists to prevent.
+if (!partitionKey) {
+  process.stderr.write(
+    "TAXIS_BENCH_PARTITION_KEY is required (16+ characters). It decides which " +
+      "seeds are held out for scoring, and must stay identical for the life of " +
+      "a store.\n"
+  );
+  process.exit(2);
+}
+
+const scorePercent = process.env.TAXIS_BENCH_SCORE_PERCENT;
+
+await startStdioServer({
+  partitionKey,
+  ...(storePath === undefined ? {} : { storePath }),
+  ...(scorePercent === undefined ? {} : { scorePercent: Number(scorePercent) })
+});

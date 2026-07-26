@@ -24,7 +24,7 @@ import {
   type Scorecard,
   type SolutionRoute
 } from "@taxis-bench/core";
-import type { AgentIdentity, SqliteTraceStore } from "@taxis-bench/store";
+import type { AgentIdentity, Partition, SqliteTraceStore } from "@taxis-bench/store";
 import {
   SyntheticDriver,
   type ActOutcome,
@@ -44,12 +44,19 @@ export interface StartResult {
   readonly signature: string;
   readonly difficulty: Difficulty;
   readonly mutations: readonly string[];
+  /** Which side of the train/score split this seed falls on. */
+  readonly partition: Partition;
+  /** True only for score-partition runs. Train runs are scored for feedback but
+   * never counted, so practice cannot inflate a board. */
+  readonly leaderboardEligible: boolean;
 }
 
 export interface SubmitResult {
   readonly ok: boolean;
   readonly reason: string;
   readonly scorecard: Scorecard;
+  readonly partition: Partition;
+  readonly leaderboardEligible: boolean;
 }
 
 export class BenchSession {
@@ -75,16 +82,26 @@ export class BenchSession {
     this.driver = new SyntheticDriver(this.run);
     this.now = now;
     this.startedAt = now();
+    // Registered before the first event, so the run's side of the train/score
+    // split is fixed for its whole life and no event can precede its assignment.
+    this.partition = this.store.openRun({
+      runId,
+      agentId: agent.agentId,
+      seed: input.seed,
+      mission: input.mission,
+      difficulty: input.difficulty
+    });
     this.store.append({
       agentId: agent.agentId,
       runId,
       kind: "run.started",
       outcome: "ok",
-      summary: `Started ${input.mission} at ${input.difficulty} difficulty on seed ${input.seed}.`,
+      summary: `Started ${input.mission} at ${input.difficulty} difficulty on seed ${input.seed} (${this.partition} partition).`,
       detail: {
         seed: input.seed,
         mission: input.mission,
         difficulty: input.difficulty,
+        partition: this.partition,
         signature: this.run.signature,
         decoyCount: this.run.decoyCount,
         mutations: this.run.mutations.map((mutation) => mutation.id)
@@ -93,13 +110,18 @@ export class BenchSession {
     });
   }
 
+  /** Which side of the train/score split this run fell on. */
+  readonly partition: Partition;
+
   manifest(): StartResult {
     return {
       runId: this.runId,
       intent: this.run.mission.intent,
       signature: this.run.signature,
       difficulty: this.input.difficulty,
-      mutations: this.run.mutations.map((mutation) => mutation.id)
+      mutations: this.run.mutations.map((mutation) => mutation.id),
+      partition: this.partition,
+      leaderboardEligible: this.partition === "score"
     };
   }
 
@@ -285,6 +307,8 @@ export class BenchSession {
       detail: scorecard
     });
     return {
+      partition: this.partition,
+      leaderboardEligible: this.partition === "score",
       ok: correct,
       reason: correct
         ? citedProvenance

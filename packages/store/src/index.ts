@@ -27,4 +27,15 @@ export {
   type RegisterAgentInput
 } from "./identity.js";
 
-export { SqliteTraceStore, type RecallOptions } from "./sqlite-store.js";
+export {
+  createPartitionPolicy,
+  type Partition,
+  type PartitionPolicy
+} from "./partition.js";
+
+export {
+  SqliteTraceStore,
+  type OpenRunInput,
+  type RecallOptions,
+  type TrainingExport
+} from "./sqlite-store.js";

@@ -135,6 +135,34 @@ either `self-declared` (the agent introduces itself) or `owner-provisioned` (a
 human registered it and issued the token). The distinction is permanent and
 travels with every run.
 
+## Train / score partition
+
+Training on your own benchmark destroys it, and it fails silently — the board
+becomes a memorization test while every number still looks plausible. So the
+split is enforced by the store, not by convention.
+
+Every seed lands on exactly one side, derived from an HMAC under a store-wide
+secret. Deriving rather than registering means there is no registry to drift,
+the assignment never changes between the run that scored a seed and the export
+that would have leaked it, and — because the key is secret — nobody can
+enumerate the held-out set and train on everything else.
+
+```
+train run  ->  partition: train   leaderboardEligible: false
+score run  ->  partition: score   leaderboardEligible: true
+
+export: 1 events from 1 train runs; withheld 1 score runs
+leak check: no scored run in export
+```
+
+`exportTrainingCorpus` is an inner join requiring `partition = 'train'`, so
+score runs, unregistered runs, and identity events are all excluded because they
+*cannot satisfy the join* — not because a filter remembered to exclude them.
+That last category is a useful accident: registration events carry handles and
+owners and belong to no run, so operator identity can never reach a corpus.
+
+Train runs are still scored, for feedback — they just never count.
+
 ## Traceability
 
 The trace is the primary artifact — scores are projections of it. Every
@@ -193,8 +221,14 @@ npm run verify   # typecheck + build + 47 tests
 ## Running it as an MCP server
 
 ```bash
+TAXIS_BENCH_PARTITION_KEY=<16+ char secret> \
 TAXIS_BENCH_STORE=./bench.db npm run serve
 ```
+
+`TAXIS_BENCH_PARTITION_KEY` is **required** and the server exits without it. It
+decides which seeds are held out for scoring (see below), and must stay
+identical for the life of a store — the store pins its fingerprint and refuses
+to open under a different key.
 
 Register it with a client:
 
