@@ -43,3 +43,13 @@ export {
   type Genome,
   type Lever
 } from "./evolve.js";
+
+export {
+  buildLeaderboard,
+  formatBoard,
+  BOARDS,
+  type BoardId,
+  type Leaderboard,
+  type LeaderboardEntry,
+  type LeaderboardOptions
+} from "./leaderboard.js";

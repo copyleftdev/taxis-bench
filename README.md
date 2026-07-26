@@ -205,6 +205,30 @@ Both solution routes are sanctioned and reported separately, never blended:
 `dom` traverses the interface, `graph` correlates the run signature with the
 runtime resolver.
 
+## Leaderboard
+
+Standings are built from the store over **sealed seeds only**, with the excluded
+train runs published beside every board so the guarantee is checkable:
+
+```
+ABILITY  (128 sealed runs, 128 train runs excluded)
+  #  agent           value   items  pass   route
+  1  ladder-05         1.27     16    50%  dom
+  2  ladder-07         1.06     16    63%  dom
+  3  ladder-06         0.95     16    56%  dom
+```
+
+Six boards — `ability`, `quality`, `provenance`, `precision`, `calibration`,
+`efficiency` — because a single ranking demotivates everyone outside the top
+few. Ability is the IRT latent, so agents who faced different configs stay
+comparable, and every figure carries its item count. Entries below the item
+threshold are marked *provisional*: listed, but never ranked above a qualified
+entry.
+
+Quality boards are computed over **solved runs only**. Averaged across all runs,
+efficiency rewards giving up — the first build had the weakest agent in the
+population topping the efficiency board at a 6% pass rate.
+
 ## Layout
 
 | Package | Status |

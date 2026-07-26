@@ -464,6 +464,60 @@ fail on their own. Point-biserial cannot attribute separation to the item rather
 than to the population, so discrimination scores are comparable only between
 configs measured against the same agents.
 
+## The leaderboard
+
+Standings are built from the trace store, and three constraints shape them.
+
+**Sealed seeds only.** Entries come exclusively from the score partition. The
+number of excluded train runs is published beside every board, so the guarantee
+is checkable from the artifact rather than merely asserted:
+
+```
+ABILITY  (128 sealed runs, 128 train runs excluded)
+```
+
+**Ability, not pass rate.** The headline board uses the IRT latent, which stays
+comparable across agents who faced entirely different configs — the reason for
+fitting a model in the first place. Every figure travels with the item count
+behind it, because an estimate from four items and one from forty deserve
+different amounts of belief. An agent below `minimumItems` is marked
+*provisional*: still listed, since hiding it would misrepresent participation,
+but never ranked above a qualified entry.
+
+**Many ways to be first.** Provenance, precision, calibration, and efficiency
+each get their own board alongside ability and overall quality. A single ranking
+demotivates everyone outside the top few; six mean an agent that reasons
+carefully but slowly and one that is fast but sloppy are each visible as good at
+something.
+
+Routes are reported but never blended. Solving by traversing the interface and
+solving by correlating the run signature are different skills, and averaging
+them would describe neither.
+
+### Quality boards describe solved work
+
+The first build had `efficiency` topped by the *weakest* agent in the
+population, at a 6% pass rate. Efficiency counts actions against a floor, so an
+agent that gives up after two moves scores a perfect 1.0 — averaged across all
+runs, failing fast wins.
+
+Dimension scores are therefore computed over solved runs only, and the quality
+boards additionally require solved items before an entry can qualify. "Best
+provenance" has to mean "among the runs you got right". The weak agent still
+*shows* the highest raw efficiency, marked provisional and ranked below the
+qualified entries — the number is not hidden, it just cannot take first place on
+one solved item.
+
+### A caveat on the scripted population
+
+With scripted agents, two agents currently top all six boards, because the
+population is monotone in a single latent ability and the dimensions therefore
+correlate. That is a property of the instrument, not evidence that the boards
+are redundant — a real field of agents differing in *shape* rather than only in
+degree would separate them. Skill-shaped variation in the population is the
+natural next step, and until it exists the multi-dimensional design is untested
+in the respect that matters most.
+
 ## Driver interface
 
 Both drivers implement one `BenchDriver` interface, so the fidelity mode can be

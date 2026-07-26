@@ -125,7 +125,11 @@ export interface RunOutcome {
   readonly partition: Partition;
   readonly solved: boolean;
   readonly total: number;
+  /** Difficulty-derived ceiling for this run, so totals can be normalised. */
+  readonly baseline: number;
   readonly route: string;
+  /** Per-dimension scores, keyed by dimension id. */
+  readonly dimensions: Readonly<Record<string, number>>;
 }
 
 export interface TrainingExport {
@@ -268,8 +272,23 @@ export class SqliteTraceStore {
       const detail = JSON.parse(text(row, "detail_json")) as {
         solved?: unknown;
         total?: unknown;
+        baseline?: unknown;
         route?: unknown;
+        dimensions?: unknown;
       };
+      const dimensions: Record<string, number> = {};
+      if (Array.isArray(detail.dimensions)) {
+        for (const entry of detail.dimensions) {
+          if (
+            typeof entry === "object" &&
+            entry !== null &&
+            typeof (entry as { id?: unknown }).id === "string" &&
+            typeof (entry as { score?: unknown }).score === "number"
+          ) {
+            dimensions[(entry as { id: string }).id] = (entry as { score: number }).score;
+          }
+        }
+      }
       return {
         runId: text(row, "run_id"),
         agentId: text(row, "agent_id"),
@@ -279,7 +298,9 @@ export class SqliteTraceStore {
         partition: text(row, "partition") as Partition,
         solved: detail.solved === true,
         total: typeof detail.total === "number" ? detail.total : 0,
-        route: typeof detail.route === "string" ? detail.route : "unknown"
+        baseline: typeof detail.baseline === "number" ? detail.baseline : 0,
+        route: typeof detail.route === "string" ? detail.route : "unknown",
+        dimensions
       };
     });
   }
