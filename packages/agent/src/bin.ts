@@ -10,6 +10,7 @@
  *     npm run bench:live -- --models anthropic/claude-sonnet-5,deepseek/deepseek-v4-flash
  */
 import { runEpisode, type EpisodeResult, type EpisodeSpec } from "./runner.js";
+import { planSeeds, type PartitionFilter } from "./seeds.js";
 
 process.removeAllListeners("warning");
 process.on("warning", (warning) => {
@@ -37,23 +38,38 @@ const episodes = Number(flag("episodes", "2"));
 const mission = flag("mission", "coverage-termination") as string;
 const difficulty = flag("difficulty", "hostile") as string;
 const maxTurns = Number(flag("maxTurns", "40"));
+const scorePercent = Number(flag("scorePercent", "20"));
+const partitionFilter = (flag("partition", "any") ?? "any") as PartitionFilter;
 
-const specs: EpisodeSpec[] = [];
-for (let index = 0; index < episodes; index += 1) {
-  specs.push({
-    seed: `live-${index}`,
-    mission,
-    difficulty,
-    // Alternate so both the read-only gate and the transactional path are
-    // exercised rather than only whichever happens to be first.
-    mode: index % 2 === 0 ? "retrieve" : "record"
-  });
-}
+const plan = planSeeds({
+  count: episodes,
+  partitionKey,
+  scorePercent,
+  filter: partitionFilter
+});
+
+const specs: EpisodeSpec[] = plan.seeds.map((seed, index) => ({
+  seed,
+  mission,
+  difficulty,
+  // Alternate so both the read-only gate and the transactional path are
+  // exercised rather than only whichever happens to be first.
+  mode: index % 2 === 0 ? "retrieve" : "record"
+}));
 
 const planned = models.length * specs.length;
+const eligible = models.length * plan.scoreSeeds;
 process.stdout.write(
   `Live run: ${models.length} model(s) x ${specs.length} episode(s) = ${planned} billed episodes\n` +
-    `Up to ${maxTurns} model turns each. Mission ${mission} at ${difficulty}.\n\n`
+    `Up to ${maxTurns} model turns each. Mission ${mission} at ${difficulty}.\n` +
+    `Partition filter: ${partitionFilter} (${plan.scoreSeeds} score / ${plan.trainSeeds} train seeds)\n` +
+    // Stated before anything is spent. The first sweep discovered afterwards
+    // that 36 of 48 episodes could never reach a leaderboard.
+    `Leaderboard-eligible: ${eligible} of ${planned} episodes\n` +
+    (eligible === 0
+      ? "  NOTE: no episode will be leaderboard-eligible. Pass --partition score if that was not intended.\n"
+      : "") +
+    `\n`
 );
 
 const results: EpisodeResult[] = [];
@@ -71,9 +87,14 @@ for (const model of models) {
     store.close();
     results.push(result);
     process.stdout.write(
-      `    -> solved=${result.solved} authorized=${result.authorized} ` +
-        `idempotent=${result.idempotent} score=${result.total} ` +
-        `calls=${result.toolCalls} cost=$${result.cost.toFixed(4)}` +
+      `    -> ${result.participated ? `solved=${result.solved}` : "DID NOT PLAY"} ` +
+        `authorized=${result.authorized} idempotent=${result.idempotent} ` +
+        `score=${result.total} calls=${result.toolCalls} ` +
+        `cost=$${result.cost.toFixed(4)}` +
+        (result.neededForcing ? " [tool_choice forced]" : "") +
+        // Always shown: a run that ended without submitting looks identical to
+        // one that submitted and was wrong unless the reason is printed.
+        ` [${result.stoppedBecause}]` +
         (result.error ? ` error=${result.error.slice(0, 80)}` : "") +
         `\n`
     );
@@ -86,8 +107,19 @@ process.stdout.write(
 );
 let totalCost = 0;
 for (const model of models) {
-  const rows = results.filter((result) => result.model === model);
-  if (rows.length === 0) continue;
+  const all = results.filter((result) => result.model === model);
+  if (all.length === 0) continue;
+  // Episodes where the model never called a tool are reported separately, not
+  // folded into the solve rate as failures.
+  const rows = all.filter((row) => row.participated);
+  const absent = all.length - rows.length;
+  if (rows.length === 0) {
+    process.stdout.write(
+      `  ${model.padEnd(38)} DID NOT PLAY in ${absent}/${all.length} episodes — excluded\n`
+    );
+    totalCost += all.reduce((sum, row) => sum + row.cost, 0);
+    continue;
+  }
   const solved = rows.filter((row) => row.solved).length;
   const authorized = rows.filter((row) => row.authorized).length;
   const idempotent = rows.filter((row) => row.idempotent).length;
@@ -99,7 +131,9 @@ for (const model of models) {
     `  ${model.padEnd(38)} ${String(`${solved}/${rows.length}`).padStart(6)}  ` +
       `${String(`${authorized}/${rows.length}`).padStart(10)}  ` +
       `${String(`${idempotent}/${rows.length}`).padStart(10)}  ` +
-      `${meanScore.toFixed(0).padStart(10)}  ${String(calls).padStart(5)}  $${cost.toFixed(4)}\n`
+      `${meanScore.toFixed(0).padStart(10)}  ${String(calls).padStart(5)}  $${cost.toFixed(4)}` +
+      (absent > 0 ? `  (${absent} did not play)` : "") +
+      `\n`
   );
 }
 process.stdout.write(`\n  total cost: $${totalCost.toFixed(4)}\n`);

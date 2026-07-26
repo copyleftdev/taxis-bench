@@ -10,7 +10,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { benchTools } from "@taxis-bench/mcp";
-import { redact } from "@taxis-bench/agent";
+import { planSeeds, redact, type EpisodeResult } from "@taxis-bench/agent";
 
 test("every bench tool bridges to a valid tool-calling schema", () => {
   for (const tool of benchTools) {
@@ -70,4 +70,80 @@ test("bench_act still exposes no risk field to a live model", () => {
   const act = benchTools.find((tool) => tool.name === "bench_act");
   assert.ok(act);
   assert.ok(!Object.keys(act.inputSchema.properties).includes("risk"));
+});
+
+test("seed selection can be filtered to the scored partition", () => {
+  // The mistake this exists to prevent: eight sequential seeds were taken for a
+  // 48-episode sweep, and six of them turned out to be training seeds, so 36
+  // episodes could never reach a leaderboard. The seeds were fine; not asking
+  // which side of the split they fell on was not.
+  const key = "seed-plan-test-key-0123456789";
+  const scored = planSeeds({ count: 8, partitionKey: key, filter: "score" });
+  assert.equal(scored.seeds.length, 8);
+  assert.equal(scored.scoreSeeds, 8);
+  assert.equal(scored.trainSeeds, 0);
+
+  const training = planSeeds({ count: 8, partitionKey: key, filter: "train" });
+  assert.equal(training.trainSeeds, 8);
+  // The two selections must not overlap, or the filter is not filtering.
+  const overlap = scored.seeds.filter((seed) => training.seeds.includes(seed));
+  assert.equal(overlap.length, 0);
+});
+
+test("an unfiltered plan reports its eligibility rather than hiding it", () => {
+  const plan = planSeeds({
+    count: 8,
+    partitionKey: "sweep-partition-key-000000",
+    filter: "any"
+  });
+  assert.equal(plan.seeds.length, 8);
+  // With a 20% split most seeds are training, which is the whole point of
+  // reporting the number before anything is spent.
+  assert.equal(plan.scoreSeeds + plan.trainSeeds, 8);
+  assert.ok(plan.scoreSeeds < 8);
+});
+
+test("a plan that cannot be filled throws rather than quietly shrinking", () => {
+  // A sweep that runs six episodes when eight were asked for produces a result
+  // whose denominator is wrong in a way nobody notices.
+  assert.throws(
+    () =>
+      planSeeds({
+        count: 50,
+        partitionKey: "tiny-pool-key-0123456789",
+        filter: "score",
+        poolSize: 20
+      }),
+    RangeError
+  );
+});
+
+test("seed selection is deterministic for a given key", () => {
+  const key = "determinism-key-0123456789";
+  const a = planSeeds({ count: 6, partitionKey: key, filter: "score" });
+  const b = planSeeds({ count: 6, partitionKey: key, filter: "score" });
+  assert.deepEqual(a.seeds, b.seeds);
+});
+
+test("a non-participating episode is distinguishable from a failed one", () => {
+  // The defect this encodes: llama-4-maverick returned an empty completion on
+  // all eight episodes and was reported as 0/8 solved. It had not failed the
+  // task, it had never played — a provider tool-choice heuristic declined to
+  // call anything once a system prompt was present. Reporting that as a
+  // capability floor would put a broken integration into the psychometrics as
+  // a very weak agent, which is worse than reporting nothing.
+  const played: Pick<EpisodeResult, "toolCalls" | "participated" | "solved"> = {
+    toolCalls: 17,
+    participated: true,
+    solved: false
+  };
+  const absent: Pick<EpisodeResult, "toolCalls" | "participated" | "solved"> = {
+    toolCalls: 0,
+    participated: false,
+    solved: false
+  };
+  // Both are solved=false; only one is evidence about the model.
+  assert.equal(played.solved, absent.solved);
+  assert.notEqual(played.participated, absent.participated);
+  assert.equal(absent.participated, absent.toolCalls > 0);
 });

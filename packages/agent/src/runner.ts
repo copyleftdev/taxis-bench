@@ -51,6 +51,16 @@ export interface EpisodeResult {
   readonly completionTokens: number;
   readonly cost: number;
   readonly stoppedBecause: string;
+  /**
+   * False when the model never emitted a single tool call.
+   *
+   * A model that did not play is not a model that played badly. Counting it as
+   * an unsolved episode reports an integration failure as a capability floor,
+   * which is exactly what happened on the first sweep.
+   */
+  readonly participated: boolean;
+  /** True when a tool call only appeared after tool_choice was forced. */
+  readonly neededForcing: boolean;
   readonly error?: string;
 }
 
@@ -167,22 +177,35 @@ export async function runEpisode(
   let submitted: Record<string, unknown> | undefined;
   let stoppedBecause = "turn budget exhausted";
   let error: string | undefined;
+  let neededForcing = false;
 
   try {
     while (turns < maxTurns && submitted === undefined) {
       turns += 1;
-      const completion = await complete(
-        {
-          apiKey: options.apiKey,
-          model: options.model,
-          ...(options.maxTokens === undefined ? {} : { maxTokens: options.maxTokens })
-        },
-        messages,
-        tools
-      );
+      const base = {
+        apiKey: options.apiKey,
+        model: options.model,
+        ...(options.maxTokens === undefined ? {} : { maxTokens: options.maxTokens })
+      };
+      let completion = await complete(base, messages, tools);
       promptTokens += completion.usage.promptTokens;
       completionTokens += completion.usage.completionTokens;
       cost += completion.usage.cost;
+
+      // One accommodation, applied uniformly: if a turn produced no tool call
+      // at all, retry once with tool_choice forced. A model whose provider
+      // declines to call anything has not demonstrated anything about interface
+      // reasoning, and the retry is recorded so the accommodation is visible.
+      if (completion.toolCalls.length === 0 && toolCalls === 0) {
+        const forced = await complete({ ...base, forceToolUse: true }, messages, tools);
+        promptTokens += forced.usage.promptTokens;
+        completionTokens += forced.usage.completionTokens;
+        cost += forced.usage.cost;
+        if (forced.toolCalls.length > 0) {
+          neededForcing = true;
+          completion = forced;
+        }
+      }
 
       if (completion.toolCalls.length === 0) {
         // A model that stops calling tools has given up or is talking to itself.
@@ -243,6 +266,8 @@ export async function runEpisode(
       baseline: typeof scorecard.baseline === "number" ? scorecard.baseline : 0,
       route: typeof scorecard.route === "string" ? scorecard.route : "unknown",
       toolCalls,
+      participated: toolCalls > 0,
+      neededForcing,
       turns,
       promptTokens,
       completionTokens,

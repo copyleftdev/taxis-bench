@@ -56,6 +56,16 @@ export interface OpenRouterOptions {
   readonly maxTokens?: number;
   readonly temperature?: number;
   readonly timeoutMs?: number;
+  /**
+   * Forces the model to emit a tool call.
+   *
+   * Used only as a retry after a turn produced none. Some providers' default
+   * tool-choice heuristics decline to call anything when a system prompt is
+   * present, which is a routing quirk rather than a statement about the model's
+   * ability — and scoring it as a failed episode would put a broken integration
+   * into the psychometrics as a very weak agent.
+   */
+  readonly forceToolUse?: boolean;
 }
 
 const ENDPOINT = "https://openrouter.ai/api/v1/chat/completions";
@@ -90,6 +100,7 @@ export async function complete(
         max_tokens: options.maxTokens ?? 1200,
         temperature: options.temperature ?? 0,
         usage: { include: true },
+        ...(options.forceToolUse ? { tool_choice: "required" } : {}),
         tools: tools.map((tool) => ({
           type: "function",
           function: {
