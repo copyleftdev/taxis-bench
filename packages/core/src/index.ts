@@ -23,6 +23,7 @@ export {
   type MissionId,
   type Mutation,
   type RunConfig,
+  type RunOverrides,
   type SyntheticRecord
 } from "./entropy.js";
 

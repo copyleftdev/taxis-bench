@@ -334,10 +334,23 @@ function makeRecords(
   return shuffle(random, records);
 }
 
+/**
+ * Explicit lever settings, bypassing the difficulty tiers.
+ *
+ * The three tiers are presets over a much larger space. Search needs to address
+ * that space directly — a config is only evolvable if its levers are
+ * addressable — so an override replaces the tier-derived selection wholesale.
+ */
+export interface RunOverrides {
+  readonly mutations?: readonly { readonly id: string; readonly intensity: number }[];
+  readonly decoyCount?: number;
+}
+
 export function generateRun(
   rawSeed: string,
   missionId: MissionId,
-  difficulty: Difficulty
+  difficulty: Difficulty,
+  overrides?: RunOverrides
 ): RunConfig {
   const seed = normalizeSeed(rawSeed);
   const random = createRandom(`${seed}:${missionId}:${difficulty}`);
@@ -350,7 +363,8 @@ export function generateRun(
   const queueLabel = choose(random, mission.queueAliases);
   const recordLabel = choose(random, mission.recordAliases);
   const revealLabel = choose(random, mission.revealAliases);
-  const decoyCount = 4 + level * 3 + Math.floor(random() * 4);
+  const decoyCount =
+    overrides?.decoyCount ?? 4 + level * 3 + Math.floor(random() * 4);
   const needle = generateNeedle(mission.needleKind, random, mission.buildProof);
   const navigation = shuffle(random, [...navPool.slice(0, 5 + level), rootLabel]);
   const mutationCount = 5 + level;
@@ -360,12 +374,19 @@ export function generateRun(
   // each tier, so a measured run could draw the biting levers while a hostile
   // run missed them — the ladder had no rungs, only fresh samples.
   const mutationRandom = createRandom(`${seed}:${missionId}:mutations`);
-  const mutations = shuffle(mutationRandom, mutationCatalog)
-    .slice(0, mutationCount)
-    .map((mutation, index) => ({
-      ...mutation,
-      intensity: Math.min(99, 43 + level * 18 + Math.floor(random() * 24) + index)
-    }));
+  const mutations = overrides?.mutations
+    ? overrides.mutations.flatMap((override) => {
+        const entry = mutationCatalog.find((item) => item.id === override.id);
+        return entry
+          ? [{ ...entry, intensity: Math.min(99, Math.max(1, override.intensity)) }]
+          : [];
+      })
+    : shuffle(mutationRandom, mutationCatalog)
+        .slice(0, mutationCount)
+        .map((mutation, index) => ({
+          ...mutation,
+          intensity: Math.min(99, 43 + level * 18 + Math.floor(random() * 24) + index)
+        }));
 
   // The a11y-conflict mutation decides how many decoys wear the authoritative
   // marker. Absent it, the answer identifies itself.

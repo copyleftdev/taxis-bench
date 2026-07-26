@@ -22,3 +22,20 @@ export {
 } from "./irt.js";
 
 export { runStudy, itemIdOf, type StudyOptions, type StudyResult } from "./study.js";
+
+export {
+  evaluateGenome,
+  evolveConfigs,
+  pearson,
+  tierGenome,
+  toOverrides,
+  LEVERS,
+  DEFAULT_EVAL_SEEDS,
+  DISCRIMINATION_NOISE_SD,
+  type EvaluateOptions,
+  type EvaluatedGenome,
+  type EvolveOptions,
+  type EvolveResult,
+  type Genome,
+  type Lever
+} from "./evolve.js";

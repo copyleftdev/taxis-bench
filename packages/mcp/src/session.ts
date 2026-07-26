@@ -21,6 +21,7 @@ import {
   type MissionId,
   type Rejection,
   type RunConfig,
+  type RunOverrides,
   type Scorecard,
   type SolutionRoute
 } from "@taxis-bench/core";
@@ -36,6 +37,13 @@ export interface StartInput {
   readonly seed: string;
   readonly mission: MissionId;
   readonly difficulty: Difficulty;
+  /**
+   * Explicit lever settings, bypassing the difficulty tiers. Used by config
+   * search, which has to address the lever space directly. The partition, the
+   * trace, and the oracle are unaffected — an evolved config is still just a
+   * run.
+   */
+  readonly overrides?: RunOverrides;
 }
 
 export interface StartResult {
@@ -78,7 +86,12 @@ export class BenchSession {
     private readonly input: StartInput,
     now: () => number = () => Date.now()
   ) {
-    this.run = generateRun(input.seed, input.mission, input.difficulty);
+    this.run = generateRun(
+      input.seed,
+      input.mission,
+      input.difficulty,
+      input.overrides
+    );
     this.driver = new SyntheticDriver(this.run);
     this.now = now;
     this.startedAt = now();

@@ -22,7 +22,8 @@ import {
   createRandom,
   generateRun,
   type Difficulty,
-  type MissionId
+  type MissionId,
+  type RunOverrides
 } from "@taxis-bench/core";
 import type { AgentIdentity } from "@taxis-bench/store";
 import type { BenchHarness } from "@taxis-bench/mcp";
@@ -90,6 +91,7 @@ export interface PlayInput {
   readonly seed: string;
   readonly mission: MissionId;
   readonly difficulty: Difficulty;
+  readonly overrides?: RunOverrides;
 }
 
 /**
@@ -101,14 +103,14 @@ export interface PlayInput {
  * which is what makes ability drive the score rather than decorate it.
  */
 export function playRun(input: PlayInput): { solved: boolean; total: number } {
-  const { harness, identity, profile, seed, mission, difficulty } = input;
+  const { harness, identity, profile, seed, mission, difficulty, overrides } = input;
   const behaviour = behaviourFor(profile.ability);
   const random = createRandom(`${profile.handle}:${seed}:${mission}:${difficulty}`);
 
   // The simulator consults ground truth so that "reasoned correctly" can be
   // modelled at all; it is applied only with probability equal to the agent's
   // ability, and never leaks into the harness or the trace.
-  const truth = generateRun(seed, mission, difficulty);
+  const truth = generateRun(seed, mission, difficulty, overrides);
   const needleTitle =
     truth.syntheticRecords.find((record) => record.isNeedle)?.title ?? "";
   // Control labels rotate mid-run under semantic-drift, so a fixed label would
@@ -116,7 +118,12 @@ export function playRun(input: PlayInput): { solved: boolean; total: number } {
   // membership identifies it by meaning rather than by name.
   const rootAliases = new Set<string>(truth.mission.rootAliases);
 
-  const { runId } = harness.start(identity, { seed, mission, difficulty });
+  const { runId } = harness.start(identity, {
+    seed,
+    mission,
+    difficulty,
+    ...(overrides === undefined ? {} : { overrides })
+  });
 
   if (random() < behaviour.declare) {
     const index = harness.declare(

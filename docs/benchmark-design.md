@@ -353,6 +353,82 @@ on the *count* of informative items rather than their share: a six-item grid
 recovers at 0.777 against 0.901 for the full grid, so any published ability
 estimate needs its item count quoted alongside.
 
+## Evolving configs toward discrimination
+
+The naive objective for a benchmark is difficulty, and it is wrong. An item
+every agent fails and an item every agent passes carry the same information —
+none — so a benchmark improves by discriminating better, not by getting harder.
+Maximising difficulty walks into the all-fail corner and calls it progress.
+
+Fitness is the point-biserial correlation between an agent's known ability and
+whether it solved the item. Search follows ACCEL: configs are *edited* one lever
+at a time from parents near the frontier, with the eight-entry mutation
+catalogue as the genome.
+
+### Calibrating the measurement first
+
+The first run reported an improvement from 0.775 to 0.811 and it was entirely
+noise. Re-evaluating a single genome across six disjoint four-seed sets gave
+scores from 0.027 to 0.775, a standard deviation of 0.263 — far larger than any
+effect the search could find.
+
+Two errors caused it. Discrimination was averaged across per-seed correlations
+of only seven points each, which is wildly unstable; pooling every (agent, seed)
+pair into one correlation fixes that at no cost. And four seeds is far too few:
+
+| Seeds per evaluation | sd of a repeated measurement |
+| --- | --- |
+| 4 | 0.201 |
+| 12 | 0.067 |
+| 24 | 0.062 |
+
+Twelve is the knee, and is now the default. A gain is reported as significant
+only when it exceeds two standard deviations, because a search will always
+report *some* improvement and the question is whether to believe it.
+
+### What the search found
+
+| Config | Discrimination | Pass rate |
+| --- | --- | --- |
+| `measured` tier | 0.349 | 43% |
+| `hostile` tier | 0.515 | 38% |
+| `merciless` tier | 0.567 | 31% |
+| Best evolved | 0.632 | 48% |
+
+**The gain of 0.065 is not significant** — it sits below the 0.134 threshold, so
+the honest conclusion is that the search did not beat the shipped `merciless`
+tier. What it did do is move the pass rate from 31% toward 48%, which is where a
+binary item carries most information; that direction is right even though the
+discrimination gain cannot be distinguished from noise.
+
+Context for both numbers: with a seven-agent population the theoretical ceiling
+is 0.866, achieved only by a perfectly monotone split. `merciless` reaches 65%
+of that ceiling and the evolved config 73%. The remaining gap is largely
+irreducible, because the agents' policies are stochastic — no config can produce
+a deterministic split from probabilistic players.
+
+### Where the signal actually lives
+
+Measured directly, with everything else held constant:
+
+| Config | Discrimination |
+| --- | --- |
+| No levers, 1 decoy | 0.200 |
+| No levers, 20 decoys | 0.180 |
+| All levers at 80 | 0.547 |
+
+Decoy count moves discrimination almost not at all — twenty decoys separate
+agents no better than one — while the levers carry it. This is a direct,
+independent confirmation of the earlier diagnosis: a driver that consumed only
+navigation breadth and decoy count was consuming the two inputs that contain
+nearly no information, which is exactly why three difficulty tiers came out
+indistinguishable.
+
+A lever-free config still scores 0.200 rather than zero, because weak agents
+fail on their own. Point-biserial cannot attribute separation to the item rather
+than to the population, so discrimination scores are comparable only between
+configs measured against the same agents.
+
 ## Driver interface
 
 Both drivers implement one `BenchDriver` interface, so the fidelity mode can be
