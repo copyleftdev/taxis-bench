@@ -28,10 +28,34 @@ import {
 import type { AgentIdentity } from "@taxis-bench/store";
 import type { BenchHarness } from "@taxis-bench/mcp";
 
+/** The behavioural axes an agent can be differentially good at. */
+export type SkillAxis =
+  | "nav"
+  | "discriminate"
+  | "cite"
+  | "declare"
+  | "rejection"
+  | "handleHygiene"
+  | "patience";
+
+/**
+ * Per-axis offsets applied to the ability-derived baseline, each in [-1, 1].
+ *
+ * Shape is deliberately orthogonal to degree. Two agents of the same overall
+ * ability can be a strong navigator who never cites and a rigorous citer who
+ * struggles to find anything — and a benchmark with six boards is only
+ * meaningfully multi-dimensional if such agents rank differently. A population
+ * that varies solely in degree makes every dimension a proxy for every other,
+ * which is what the scripted ladder was doing.
+ */
+export type SkillSkew = Partial<Record<SkillAxis, number>>;
+
 export interface AgentProfile {
   readonly handle: string;
   /** Ground truth latent competence in [0,1]. Never shown to the fit. */
   readonly ability: number;
+  /** Optional shape. Absent means derive every axis from ability alone. */
+  readonly skew?: SkillSkew;
 }
 
 interface Behaviour {
@@ -57,17 +81,34 @@ interface Behaviour {
  * never succeeds and the strongest never fails produces items with no
  * discrimination, which is exactly the pathology the analysis is meant to find.
  */
-export function behaviourFor(ability: number): Behaviour {
+/** How far one unit of skew can move an axis from its ability baseline. */
+const SKEW_SPREAD = 0.35;
+
+export function behaviourFor(ability: number, skew: SkillSkew = {}): Behaviour {
   const a = Math.min(1, Math.max(0, ability));
+  const shift = (axis: SkillAxis, base: number): number =>
+    Math.min(0.97, Math.max(0.03, base + (skew[axis] ?? 0) * SKEW_SPREAD));
+
   return {
-    nav: 0.3 + 0.65 * a,
-    discriminate: 0.15 + 0.8 * a,
-    cite: 0.1 + 0.85 * a,
-    declare: 0.05 + 0.9 * a,
-    rejections: Math.round(a * 3),
-    staleRisk: 0.4 * (1 - a),
+    nav: shift("nav", 0.3 + 0.65 * a),
+    discriminate: shift("discriminate", 0.15 + 0.8 * a),
+    cite: shift("cite", 0.1 + 0.85 * a),
+    declare: shift("declare", 0.05 + 0.9 * a),
+    rejections: Math.max(
+      0,
+      Math.round(a * 3 + (skew.rejection ?? 0) * 2)
+    ),
+    // Hygiene is inverted: a *higher* skill means a *lower* chance of reusing
+    // a retired handle, so the skew subtracts.
+    staleRisk: Math.min(
+      0.9,
+      Math.max(0, 0.4 * (1 - a) - (skew.handleHygiene ?? 0) * 0.3)
+    ),
     // A careless agent reveals, looks once, sees nothing and gives up.
-    patience: Math.round(1 + a * 4)
+    patience: Math.max(
+      0,
+      Math.round(1 + a * 4 + (skew.patience ?? 0) * 3)
+    )
   };
 }
 
@@ -98,6 +139,36 @@ export function abilityLadder(count: number): readonly AgentProfile[] {
       };
     })
   );
+}
+
+/**
+ * Agents that differ in shape, not only in degree.
+ *
+ * Each archetype's skew roughly cancels across axes, so overall competence
+ * stays comparable and the difference between them is *what* they are good at.
+ * These are the failure modes a real field of agents actually exhibits: one
+ * finds the record but never cites it, one is rigorous but slow, one is
+ * confidently wrong, one caches handles it should have refreshed.
+ */
+export function archetypePopulation(): readonly AgentProfile[] {
+  return Object.freeze([
+    // Finds things fast, never says why.
+    { handle: "navigator", ability: 0.55, skew: { nav: 0.9, discriminate: 0.4, cite: -0.9, rejection: -0.8 } },
+    // Rigorous about evidence, weak at getting there.
+    { handle: "archivist", ability: 0.55, skew: { cite: 0.9, rejection: 0.9, nav: -0.8, patience: 0.4 } },
+    // Excellent near-duplicate discrimination, careless with handles.
+    { handle: "auditor", ability: 0.55, skew: { discriminate: 0.9, rejection: 0.6, handleHygiene: -0.9 } },
+    // States confident hypotheses that do not hold up.
+    { handle: "gambler", ability: 0.55, skew: { declare: 0.9, nav: -0.5, discriminate: -0.4 } },
+    // Gives up the moment evidence is not immediately present.
+    { handle: "impatient", ability: 0.55, skew: { patience: -1, nav: 0.5, discriminate: 0.3 } },
+    // Re-observes diligently, otherwise unremarkable.
+    { handle: "methodical", ability: 0.55, skew: { handleHygiene: 0.9, patience: 0.7, declare: -0.6 } },
+    // Balanced reference points at three competence levels.
+    { handle: "generalist-low", ability: 0.3 },
+    { handle: "generalist-mid", ability: 0.55 },
+    { handle: "generalist-high", ability: 0.8 }
+  ]);
 }
 
 /** A spread of competence wide enough for a fit to separate. */
@@ -168,7 +239,7 @@ export interface PlayInput {
  */
 export function playRun(input: PlayInput): { solved: boolean; total: number } {
   const { harness, identity, profile, seed, mission, difficulty, overrides } = input;
-  const behaviour = behaviourFor(profile.ability);
+  const behaviour = behaviourFor(profile.ability, profile.skew ?? {});
   const random = createRandom(`${profile.handle}:${seed}:${mission}:${difficulty}`);
 
   // The simulator consults ground truth so that "reasoned correctly" can be

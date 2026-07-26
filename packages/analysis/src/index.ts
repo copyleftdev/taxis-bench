@@ -5,12 +5,15 @@
  */
 export {
   abilityLadder,
+  archetypePopulation,
   behaviourFor,
   defaultPopulation,
   discriminationCeiling,
   playRun,
   type AgentProfile,
-  type PlayInput
+  type PlayInput,
+  type SkillAxis,
+  type SkillSkew
 } from "./agents.js";
 
 export {

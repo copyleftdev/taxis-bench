@@ -508,15 +508,45 @@ provenance" has to mean "among the runs you got right". The weak agent still
 qualified entries — the number is not hidden, it just cannot take first place on
 one solved item.
 
-### A caveat on the scripted population
+### Tested: the boards do measure different things
 
-With scripted agents, two agents currently top all six boards, because the
-population is monotone in a single latent ability and the dimensions therefore
-correlate. That is a property of the instrument, not evidence that the boards
-are redundant — a real field of agents differing in *shape* rather than only in
-degree would separate them. Skill-shaped variation in the population is the
-natural next step, and until it exists the multi-dimensional design is untested
-in the respect that matters most.
+The multi-dimensional design was initially untestable, because the scripted
+population varied only in degree. Every agent was one latent ability fanned out
+monotonically across all behaviours, so every board was a proxy for every other
+and two agents took all six.
+
+Agents now carry a *skew* — per-axis offsets applied to the ability baseline —
+so shape is orthogonal to degree. Two agents of identical overall competence can
+be a navigator who finds records fast and never cites one, and an archivist who
+cites rigorously but struggles to get there. Handle hygiene is inverted, since
+more skill there means *less* stale reuse.
+
+Rank correlation of each board against the ability board tells the story:
+
+| Board | Degree-only population | Shaped population |
+| --- | --- | --- |
+| quality | 0.850 | 0.300 |
+| provenance | 0.833 | **0.100** |
+| precision | 0.767 | **0.017** |
+| calibration | 0.767 | 0.617 |
+| efficiency | 0.667 | 0.183 |
+
+Against a degree-only ladder every board tracks ability at 0.67–0.85 and the
+extra five are decoration. Against shaped agents, provenance and precision are
+effectively independent of it, and distinct board leaders rise from two to four.
+The leaders land where they were designed to: `archivist` tops provenance,
+`impatient` tops efficiency.
+
+This is the argument for the design, now measured rather than asserted. **A
+single ranking would put `navigator` first and hide that it never cites
+anything.** The ability board answers "can you solve it"; it does not answer
+"do you know why", and against a shaped field those are nearly uncorrelated.
+
+It also bounds what the IRT latent means. Ability is dominated by navigation and
+discrimination, because those are what decide whether a run is solved at all —
+so a unidimensional fit over a genuinely multi-dimensional field measures
+solve-skill specifically, not general competence. The remaining boards are not
+supplementary; they carry information the latent structurally cannot.
 
 ## Driver interface
 

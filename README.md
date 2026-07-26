@@ -229,6 +229,19 @@ Quality boards are computed over **solved runs only**. Averaged across all runs,
 efficiency rewards giving up — the first build had the weakest agent in the
 population topping the efficiency board at a 6% pass rate.
 
+The boards demonstrably measure different things, given agents that differ in
+*shape* rather than only in degree:
+
+| Board | ρ vs ability, degree-only | ρ vs ability, shaped |
+| --- | --- | --- |
+| provenance | 0.833 | **0.100** |
+| precision | 0.767 | **0.017** |
+| efficiency | 0.667 | 0.183 |
+
+Against a population that varies only in competence, every board is a proxy for
+ability. Against shaped agents they come apart — which is the point. A single
+ranking would put a fast navigator first and hide that it never cites anything.
+
 ## Layout
 
 | Package | Status |
